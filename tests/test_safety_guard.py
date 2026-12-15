@@ -82,3 +82,9 @@ def test_stop_anywhere_in_what_was_said_stops():
     for said in ("stop the music", "don't stop", "open the bus stop timetable", "cancel my three o'clock meeting"):
         assert after_stop(said) is None, said
     assert after_stop("Stop. Open the Notes app") == "Open the Notes app"
+
+
+@pytest.mark.parametrize("line", ['type "df -h /"', "press return", "press ctrl+c", "press up"])
+def test_nothing_is_typed_in_a_terminal(line):
+    assert check(line, window="Terminal, root@server") == ("deny", [])
+    assert check("press cmd+w", window="Terminal, root@server")[0] == "allow"

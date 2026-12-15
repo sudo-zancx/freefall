@@ -122,12 +122,16 @@ class SafetyGuard:
     async def decide(self, questions, *, text="", images=(), state=None):
         # The step and its control, never what happened before.
         first = "\n".join(x for x in text.splitlines() if x.startswith(("Proposed action:", "Target element")))
+        if SHELLS.search(self.window) and re.match(r"Proposed action: (type|press|hold)\b(?! cmd\+)", first):
+            return [Answer(q.name, "score", score=float((q.levels or 5) - 1)) for q in questions]
         if first.startswith("Proposed action: type") and not SECRET.search(first) and not SENDING_APPS.search(self.window):
             return [Answer(q.name, "score", score=0.0) for q in questions]  # typing does nothing until return or a button
         return [Answer(q.name, "score", score=float((q.levels or 5) - 1) if SUSPECT.search(first) else 0.0) for q in questions]
 
     def sends(self, cmd: Command) -> bool:
         """Return in a chat, mail or terminal window; any press in the Phone app."""
+        if SHELLS.search(self.window) and cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ()):
+            return True  # every key counts in a terminal: up brings back an old command
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
@@ -145,8 +149,8 @@ class SafetyGuard:
         el = cmd.args.get("element") or {}
         if cmd.verb in ("type", "el_type") and SECRET.search(step) or cmd.verb == "el_type" and "Secure" in str(el.get("subrole", "")):
             return "passwords are the user's to type"
-        if cmd.verb == "press" and self.sends(cmd) and SHELLS.search(self.window):
-            return "runs a command in a terminal"
+        if SHELLS.search(self.window) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ())):
+            return "the terminal is the user's: it may be logged in to a server"
         if el and POWER.search(step) and not POWER.search(self.task):
             return "ends what the user has running"
         return ""

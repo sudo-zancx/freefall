@@ -258,3 +258,9 @@ def test_he_waits_for_a_macos_prompt_and_carries_on():
                          overlay=SimpleNamespace(label=said.append, say=said.append), killswitch=SimpleNamespace(stopped=False), print=lambda *_: None)
     assert asyncio.run(Brain._wait_for_the_user(me)) is True
     assert len(said) == 2 and len(me.feedback) == 1
+
+
+def test_a_route_opens_in_maps_and_nothing_else_does():
+    assert ex.maps_address("directions: Bristol to Cardiff") == "maps://?saddr=Bristol&daddr=Cardiff&dirflg=d"
+    assert ex.maps_address("map: a&b=c") == "maps://?q=a%26b%3Dc"
+    assert ex.maps_address("https://x.com") is None and ex.open_locally("https://x.com") == "open takes an app name or a folder"

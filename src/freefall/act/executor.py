@@ -29,6 +29,19 @@ class ExecResult:
     note: str = ""  # something worth knowing about a step that ran
 
 
+def maps_address(target: str) -> str | None:
+    """The Maps link for `directions: A to B` or `map: PLACE`, else None.
+    Built here, so nothing but Maps can be reached with it."""
+    import re
+    from urllib.parse import quote
+
+    m = re.fullmatch(r"\s*directions:\s*(?:from\s+)?(?:(.+?)\s+)?to\s+(.+?)\s*", target, re.I)
+    if m:
+        return "maps://?" + (f"saddr={quote(m.group(1), safe='')}&" if m.group(1) else "") + f"daddr={quote(m.group(2), safe='')}&dirflg=d"
+    m = re.fullmatch(r"\s*map:\s*(.+?)\s*", target, re.I)
+    return f"maps://?q={quote(m.group(1), safe='')}" if m else None
+
+
 def open_locally(target: str) -> str | None:
     """Launch or bring forward an app by name, or open a folder. None on success."""
     import os
@@ -43,6 +56,8 @@ def open_locally(target: str) -> str | None:
         if not os.path.isdir(path):
             return f"no such folder: {target}"
         argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
+    elif maps_address(target):
+        argv = ["/usr/bin/open", maps_address(target)]
     elif target.startswith("-") or "/" in target or ":" in target:
         return "open takes an app name or a folder"
     else:

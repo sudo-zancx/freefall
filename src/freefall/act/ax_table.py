@@ -326,7 +326,7 @@ class LocalElements:
     async def app_in_front(self, name: str, timeout: float = 4.0) -> str | None:
         """Wait until the app (or the Finder, for a folder) that `open` named
         is in front and captured. None on success, else what went wrong."""
-        want = "finder" if name.startswith(("~", "/")) else name.strip().casefold().removesuffix(".app")
+        want = "maps" if name.lower().startswith(("directions:", "map:")) else "finder" if name.startswith(("~", "/")) else name.strip().casefold().removesuffix(".app")
         deadline = time.monotonic() + timeout
         seen = ""
         while time.monotonic() < deadline:
