@@ -9,7 +9,7 @@ from PIL import Image
 
 from ..clock import SessionClock
 from ..types import DisplayGeometry, Frame
-from .gate import ChangeGate, encode_jpeg
+from .gate import ChangeGate, downscale, encode_jpeg
 from .ring import FrameRing
 
 
@@ -29,6 +29,7 @@ class Capturer:
         jpeg_quality: int = 70,
         gate: ChangeGate | None = None,
         on_frame: Callable[[Frame], None] | None = None,
+        view: Callable[[DisplayGeometry], tuple | None] | None = None,
     ):
         self.backend = backend
         self.display = display
@@ -39,6 +40,8 @@ class Capturer:
         self.jpeg_quality = jpeg_quality
         self.gate = gate or ChangeGate()
         self.on_frame = on_frame
+        # (name, rect in global points) of the region to send instead of the whole display
+        self.view = view
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
@@ -47,7 +50,20 @@ class Capturer:
     def capture_once(self) -> Frame | None:
         t = self.clock.now()
         t0 = time.monotonic()
-        img: Image.Image = self.backend.grab(self.display, self.max_edge)
+        display, focus = self.display, None
+        found = self.view(display) if self.view else None
+        if found:
+            # Grab the display at its own size and keep the region, so the
+            # region's pixels are not thrown away by fitting the whole screen.
+            name, (x, y, w, h) = found
+            full = self.backend.grab(display, int(max(display.width_pt, display.height_pt) * display.scale))
+            k = full.width / display.width_pt
+            img = full.crop((round((x - display.x) * k), round((y - display.y) * k),
+                             round((x - display.x + w) * k), round((y - display.y + h) * k)))
+            img = downscale(img, self.max_edge)
+            display, focus = DisplayGeometry(display.display_id, x, y, w, h, display.scale), name
+        else:
+            img: Image.Image = self.backend.grab(display, self.max_edge)
         t1 = time.monotonic()
         self.stats["grabs"] += 1
         self.stats["grab_ms"] = round((t1 - t0) * 1000, 1)
@@ -67,10 +83,11 @@ class Capturer:
             width=img.width,
             height=img.height,
             t=t,
-            display=self.display,
+            display=display,
             changed=changed,
             diff=round(score, 2),
-            meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name},
+            meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name,
+                  **({"focus": focus} if focus is not None else {})},
         )
         self.ring.push(frame)
         if self.on_frame:

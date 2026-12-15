@@ -135,6 +135,8 @@ class Config:
     # the cost per turn: fewer pixels, fewer tokens, faster turns.
     screen_input: str = "image"  # "image" | "video"
     video_edge: int = 640
+    # What video input sends: "window" = the front app's window at its own size, "screen" = the whole display.
+    video_focus: str = "window"
     video_frames: int = 4
     # Sent as `reasoning_effort` to a local server when set (e.g. "none" for
     # quick planner turns on a model that otherwise thinks first).

@@ -381,6 +381,15 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     return line, fix
 
 
+def _capture_view(cfg):
+    """With video input, send the front window instead of the whole display."""
+    if getattr(cfg, "screen_input", "image") != "video" or getattr(cfg, "video_focus", "window") != "window":
+        return None
+    from .capture.focus import front_window
+
+    return front_window
+
+
 def _capture_choice(asked: str, cfg) -> str:
     """With the screen sent as video, capture from a screen stream unless a backend was named."""
     return "sck-stream" if asked == "auto" and getattr(cfg, "screen_input", "image") == "video" else asked
@@ -503,6 +512,7 @@ async def _run_async(args, cfg: Config) -> int:
     capturer = Capturer(
         backend, display, clock, ring, fps=cfg.fps, max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality,
         gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
+        view=_capture_view(cfg),
     )
     unit = "px" if sys.platform == "win32" else "pt"
     out(f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "

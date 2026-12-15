@@ -352,3 +352,54 @@ def test_the_loop_reads_a_screen_change_ahead_while_it_waits(live):
     asyncio.run(go())
     reads = [b for b in seen if not b["stream"]]
     assert len(reads) == 1 and kinds(reads[0]) == ["video_url"] and p.observed == 1
+
+
+# ------------------------------------------------ front-window capture
+def test_a_window_frame_carries_the_windows_own_geometry():
+    from freefall.act.mapping import Mapping
+    from freefall.capture.capturer import Capturer
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    from freefall.types import DisplayGeometry
+
+    display = DisplayGeometry(1, 0.0, 0.0, 1920.0, 1080.0, 1.0)
+    asked = []
+
+    class Backend:
+        name = "fake"
+
+        def grab(self, d, max_edge):
+            asked.append(max_edge)
+            w = min(max_edge, 1920)
+            return Image.new("RGB", (w, w * 1080 // 1920), (9, 9, 9))
+
+    view = lambda d: ("Notes", (1460.0, 585.0, 420.0, 372.0))
+    f = Capturer(Backend(), display, SessionClock(), FrameRing(), max_edge=1280, view=view).capture_once()
+    assert asked == [1920]  # the display at its own size, not fitted to 1280 first
+    assert (f.width, f.height) == (420, 372) and f.meta["focus"] == "Notes"
+    # A point in the frame lands inside the window on screen.
+    assert Mapping.for_frame(f).to_global(365, 100) == (1825.5, 685.5)
+    # No window to follow: the whole display, as before.
+    g = Capturer(Backend(), display, SessionClock(), FrameRing(), max_edge=1280, view=lambda d: None).capture_once()
+    assert (g.width, g.height) == (1280, 720) and g.display == display and "focus" not in g.meta
+
+
+def test_a_window_is_clipped_to_its_display_and_slivers_are_ignored():
+    from freefall.capture.focus import clamp
+    from freefall.types import DisplayGeometry
+
+    d = DisplayGeometry(1, 0.0, 0.0, 1920.0, 1080.0, 1.0)
+    assert clamp((1800.0, 900.0, 400.0, 400.0), d) is None  # 120 x 180 left on screen: too narrow
+    assert clamp((1500.0, 800.0, 600.0, 400.0), d) == (1500.0, 800.0, 420.0, 280.0)
+    assert clamp((-2000.0, 0.0, 500.0, 500.0), d) is None  # on another display
+
+
+def test_only_video_input_follows_the_front_window():
+    from freefall.cli import _capture_view
+
+    cfg = Config()
+    assert _capture_view(cfg) is None
+    cfg.screen_input = "video"
+    assert _capture_view(cfg) is not None
+    cfg.video_focus = "screen"
+    assert _capture_view(cfg) is None

@@ -562,6 +562,10 @@ class Brain:
             guide=self.cfg.guide,
             background=self.cfg.background,
         )
+        focus = frame.meta.get("focus")
+        if focus is not None:
+            context += (f"\nView: you see only the front window ({focus or 'unknown app'}), not the whole screen. "
+                        'To work in another app, switch to it first with open "App Name".')
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []

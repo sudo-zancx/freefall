@@ -86,10 +86,20 @@ click inside the control. Samples were kept only while FixtureApp was the front 
 | The app's window only at full size, video (640 px cap, not reached) | 8 of 8 |
 
 On the whole screen a 24 pt button is 16 px high at 1280 px and 8 px at 640 px, and the model often
-could not find the window at all (`open "FixtureApp"`, `find`). Sending one window at full size
-fixes this on the test app. Eight samples per row on one simple app: enough to show the direction,
-not a general accuracy figure. Whole-screen work needs more pixels on the target (window capture,
-`inspect`, or the app's element table) before its clicks can be trusted.
+could not find the window at all (`open "FixtureApp"`, `find`).
+
+**Fix: front-window capture (`video_focus = "window"`, the default with video input).** The capture
+loop grabs the display at its own size and sends only the front app's window
+(`capture/focus.py`). The frame carries the window's rectangle as its geometry, so clicks map to
+the screen unchanged, and the prompt tells the model it sees one window and to use `open "App"` to
+switch. Through the real command line in dry run, same four targets twice: **7 of 8** would-be
+clicks inside the control (the eighth turn answered with `say` and no click), median 1.4 s to the
+first command. `video_focus = "screen"` restores whole-display frames.
+
+Limits: eight samples on one simple app. A window larger than `video_edge` is still scaled down
+(a full-screen window at 640 px has the same problem as the whole screen; raise `video_edge` or
+use `inspect`). Only windows on the captured display are followed; menus, the Dock and other
+windows are not in view.
 
 ## The macOS app path
 
@@ -104,7 +114,7 @@ granted to the process that ran it). Freefall.app itself was not run.
 
 Verified:
 - Offline tests for the clip container, sampling, session, read-ahead and the planner loop in dry
-  run against a mock server: `tests/test_video_session.py` (18 tests).
+  run against a mock server: `tests/test_video_session.py` (21 tests).
 - The stream backend on a real display: 50 frames pushed in 5 s with no capture calls.
 - Real-screen dry runs through the command line and through the headless app client. Each finished
   in a single turn, so the multi-turn cache and read-ahead were exercised only on synthetic screens.
@@ -121,7 +131,7 @@ Not verified:
 
 ## Test suite
 
-`pytest`: 563 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from
+`pytest`: 566 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from
 (98e1c32) on the same Mac, with or without a user config. All are in
 `tests/test_chatgpt_provider.py` (the Codex CLI provider); the first is
 `test_login_status_runs_only_the_cli`, where the sign-in status comes back `unknown` and the test
