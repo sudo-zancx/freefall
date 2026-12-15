@@ -17,7 +17,7 @@ public final class VoiceCall {
     private var locale = Locale(identifier: "en_US"), format: AVAudioFormat?
     private var live = false
     private var recent: [AVAudioPCMBuffer] = []  // the last half second, so a thought keeps its first word
-    private var floor = 0.15, rising = 0
+    private var levels: [Double] = [], rising = 0  // how loud the last few seconds were
     private var now: Thought?
     private var spoken: Task<Void, Never>?  // thoughts come out in the order they were said
 
@@ -71,7 +71,7 @@ public final class VoiceCall {
         live = false
         if engine.isRunning { engine.inputNode.removeTap(onBus: 0); engine.stop() }
         now?.end()
-        now = nil; recent = []
+        now = nil; recent = []; levels = []
         tasks.forEach { $0.cancel() }
         tasks = []
         onLevel?(0)
@@ -132,14 +132,18 @@ public final class VoiceCall {
         guard live, let sound else { return }
         onLevel?(level)
         let t = BuddyModel.now, long = Double(sound.frameLength) / sound.format.sampleRate
-        floor += (level - floor) * (level < floor ? 0.2 : now == nil ? 0.01 : 0.001)
-        let voice = level > floor + 0.1
+        // The quietest tenth of the last seconds is the room: there are gaps even in quick speech.
+        levels.append(level)
+        if levels.count > max(20, Int(5 / long)) { levels.removeFirst() }
+        let voice = level > max(0.15, levels.sorted()[levels.count / 10]) + 0.1
         if let said = now {
             said.feed.yield(AnalyzerInput(buffer: sound))
             said.seconds += long
             if voice { said.loud = t }
             let quiet = t - said.loud
-            if quiet > 0.6 && t - said.changed > 0.3 || quiet > 1.5 || said.seconds > 40 { finish(said) }
+            // In a loud room the level never drops: then no new words for a while is the pause.
+            let wordless = said.changed > 0 && t - said.changed > 1.1
+            if wordless || quiet > 0.6 && t - said.changed > 0.3 || quiet > 1.5 || said.seconds > 40 { finish(said) }
             return
         }
         recent.append(sound)

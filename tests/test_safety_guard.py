@@ -87,7 +87,7 @@ def test_stop_anywhere_in_what_was_said_stops():
 @pytest.mark.parametrize("line", ['type "df -h /"', "press return", "press ctrl+c", "press up"])
 def test_nothing_is_typed_in_a_terminal(line):
     assert check(line, window="Terminal, root@server") == ("deny", [])
-    assert check("press cmd+w", window="Terminal, root@server")[0] == "allow"
+    assert check("press cmd+c", window="Terminal, root@server")[0] == "allow"
 
 
 def test_only_an_app_the_user_named_is_quit():
@@ -107,3 +107,22 @@ def test_only_what_the_user_named_is_closed():
     assert check('close "Dictionary"', task="close the dictionary", window="Dictionary, Dictionary") == ("allow", [])
     assert check("press cmd+w", task="close the dictionary", window="Safari, My work", answer="change no")[0] == "deny"
     assert check("press cmd+w", task="close that safari tab", window="Safari, My work") == ("allow", [])
+
+
+def test_one_request_to_close_closes_one_thing():
+    asked = []
+
+    async def ask(messages, timeout):
+        asked.append(messages[-1]["content"])
+        return "change no"
+
+    guard = SafetyGuard(ask)
+    guard.task, guard.window, guard.closed = "close that safari tab", "Safari, My work", ["Weather"]
+    gate = SafetyGate(guard, confirm=guard.confirm, live=True)
+    verdict = asyncio.run(gate.check(parse_line("press cmd+w", width=1000, height=1000, elements=LATE), None, ""))
+    assert verdict.action == "deny" and "already: Weather" in asked[0]
+
+
+@pytest.mark.parametrize("line,window", [("press cmd+w", "Terminal, root@host"), ("press cmd+q", "Terminal, root@host"), ('close "Terminal"', "Safari, Apple")])
+def test_the_terminal_is_never_closed(line, window):
+    assert check(line, task="close the terminal", window=window, answer="change yes") == ("deny", [])

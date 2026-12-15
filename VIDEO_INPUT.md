@@ -201,3 +201,27 @@ Not covered: web pages, long multi-app tasks and repeated runs for reliability f
   microphone open. Speech is recognised on the Mac (macOS 26, `VoiceCall.swift`); nothing is recorded or sent as audio.
   Words spoken during a task reach the next turn at once. `FREEFALL_CALL_FILE` plays a file instead, for tests.
 - **Thinking**: low effort before a long request and after a step that did not work; none otherwise.
+
+## Listening, screens and pace, evening of 15 December 2026
+
+- **Listening** (`VoiceCall.swift`): each thing said gets its own recogniser, from 0.6 s before the first sound to the
+  pause after it. Ten synthetic sentences played in a row all came out separately, on clean audio and with added
+  low noise at 10 dB and about 3 dB. Words are still misheard, more with noise. The room's level is the quietest
+  tenth of the last 5 s. Not measured on a real microphone or with music playing.
+- **Screens** (`capture/desk.py`, about 20 ms): the windows that show on each screen, how covered they are, and what
+  the user's mouse is over. Sent when a task starts and when the user speaks.
+- **Early start**: an app named in a sentence that is still going opens at once. Nothing else runs before the end.
+- **Pace**: `pace fast|normal|careful` scales pointer, scroll and drawing times, and decides about thinking first.
+- **Closing**: `close "Name"` presses that app's own close buttons. Cmd+W and Cmd+Q are refused if another app has come
+  to the front, for terminals, and for a second window when one was asked for. Before this a test run closed windows
+  that were not part of the request, a private Safari window among them.
+- **Return** waits until a one-line field holds the text just typed. Safari dropped it in new tabs and opened its first
+  suggestion.
+
+2048 on play2048.co, one game each. Simulated over 1,000 games, repeating left-up-right-down has a median of 2,346
+(90th percentile 3,332) and random keys 1,068, so neither game shows skill.
+
+| Game | Score | Highest tile | Moves | Time, whole task |
+|---|---|---|---|---|
+| Without pictures | 1,416 | 128 | 143 | 32 s |
+| With pictures on request | 3,056 | 256 | 253 | 51 s |

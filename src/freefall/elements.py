@@ -74,13 +74,16 @@ class ElementTable:
         """Ids of the elements called `name` that `kind` (el_press, el_type,
         el_focus) can act on. Exact name, case aside: a near match could be
         another control. Controls made for the action win over the rest."""
-        want = " ".join(name.split()).casefold()
+        def same(text: str) -> str:  # macOS writes "Don’t Allow", a model often "Don't Allow"
+            return " ".join(text.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"').split()).casefold()
+
+        want = same(name)
         hits = [n for n, el in self.elements.items()
-                if el.get("role") != "AXStaticText" and " ".join(element_name(el).split()).casefold() == want]
+                if el.get("role") != "AXStaticText" and same(element_name(el)) == want]
         if not hits and len(want) >= 4:
             # On a web page names run on into descriptions ("M5 Max chip Our most
             # powerful ..."): the beginning is enough where only one fits.
-            hits = [n for n, el in self.elements.items() if el.get("page") and " ".join(element_name(el).split()).casefold().startswith(want)]
+            hits = [n for n, el in self.elements.items() if el.get("page") and same(element_name(el)).startswith(want)]
             first = [n for n in hits if self.elements[n].get("role") in ("AXRadioButton", "AXCheckBox")]
             hits = first if len(first) == 1 else hits
         fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]

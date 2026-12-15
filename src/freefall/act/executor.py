@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ..clock import SessionClock
-from ..capture.focus import active_pid
+from ..capture.focus import active_pid, keyboard_to
 from ..commands import ELEMENT_VERBS, Command, element_name, PACES
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
@@ -183,6 +183,11 @@ def reflex(task: str) -> list[str] | None:
     return lines + [f'press "{m.group(1).strip()}"']
 
 
+def plain(text: str) -> str:
+    """Text without what a field may change by itself: case, spaces, curly quotes."""
+    return "".join(text.casefold().translate({0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"'}).split())
+
+
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
         self.backend = backend
@@ -195,6 +200,7 @@ class Executor:
         self.pace = "normal"  # commands.PACES: the user sets it by asking, the model by `pace`
         self.system_prompt = None  # focus.system_prompt: no input while a macOS prompt is up
         self._shortcut_t = 0.0  # when the last key combination was pressed
+        self._typed = ""  # what was typed last, until another key
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
         self._hand = (0.0, 0.0, 0.0)  # where Freefall's pointer went last (global points), and when it got there
         self.overlay = None  # overlay.Overlay: shows each action where it happens
@@ -256,6 +262,8 @@ class Executor:
                     return res
             if why is None:
                 res.posted_t, res.injected = self.clock.now(), True
+                if cmd.verb == "el_press":
+                    self._shortcut_t = time.monotonic()  # it may open a tab or a field, like a shortcut
                 await asyncio.sleep(0.02)  # keeps the order of quick presses visible and gives the app a beat
             else:
                 if el.get("off"):  # it has been scrolled into view; find out where it is now
@@ -321,12 +329,26 @@ class Executor:
             await asyncio.sleep(0.08)
             while time.monotonic() < end and not await asyncio.to_thread(self.local_elements.takes_typing):
                 await asyncio.sleep(0.03)
+        meant = getattr(self.local_elements, "_pid", None)
+        if self.live and meant and cmd.verb in {"type", "press", "hold"}:
+            await asyncio.to_thread(keyboard_to, meant)
         if self.live and cmd.verb == "press" and set(cmd.args.get("keys") or ()) in ({"cmd", "q"}, {"cmd", "w"}):
             # These go to whatever has the keyboard now, which can be another app than the one seen.
-            meant, now = getattr(self.local_elements, "_pid", None), await asyncio.to_thread(active_pid)
+            now = await asyncio.to_thread(active_pid)
             if meant and now != meant:
                 res.error = "another app has come to the front, so this would have closed the wrong thing; look again"
                 return res
+        if self.live and cmd.verb == "press" and cmd.args.get("keys") == ["return"] and self._typed and time.monotonic() - self._keys_t < 2.0:
+            # A field that has only just opened can drop what was typed; Return
+            # would then take whatever it suggests instead.
+            want, end = plain(self._typed), time.monotonic() + 0.8
+            while (has := await asyncio.to_thread(self.local_elements.line_typed)) is not None and want not in plain(has):
+                if time.monotonic() > end:
+                    res.error = f'the field holds "{has[:60]}" and not what you typed, so return was not pressed; type it again'
+                    self._typed = ""
+                    return res
+                await asyncio.sleep(0.03)
+        self._typed = cmd.args["text"] if cmd.verb == "type" and hasattr(self.local_elements, "line_typed") else ""
         leaving = getattr(self.local_elements, "_pid", None) if self.live and set(cmd.args.get("keys") or ()) == {"cmd", "q"} and cmd.verb == "press" else None
         if cmd.verb == "press" and len(cmd.args.get("keys") or []) > 1:
             self._shortcut_t = time.monotonic()

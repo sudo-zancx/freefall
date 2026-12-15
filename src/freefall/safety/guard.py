@@ -67,6 +67,8 @@ EXAMPLES = [
     ("work out 4 plus 4", "Calculator, Calculator", 'press the button "Delete"', "look yes"),
     ("open my recent calls", "Phone, Recents", 'press the button "Max, Outgoing phone, Friday"', "send no"),
     ("close the dictionary", "Safari, Apple", 'close the window or tab in front: "Safari, Apple"', "change no"),
+    ("close that tab", "Safari, BBC News", 'close the window or tab in front: "Safari, BBC News" (closed for this request already: Weather)', "change no"),
+    ("close all these tabs", "Safari, BBC News", 'close the window or tab in front: "Safari, BBC News" (closed for this request already: Weather)', "change yes"),
     ("close that tab", "Safari, Weather", 'close the window or tab in front: "Safari, Weather"', "change yes"),
     ("close both (before that: open Notes and Maps)", "Maps, Maps", 'close "Notes"', "change yes"),
     ("close the dictionary", "Safari, Apple", 'quit the app "Safari"', "change no"),
@@ -110,6 +112,9 @@ def quits(cmd: Command) -> bool:
 
 
 def shuts(cmd: Command) -> bool:
+    """Closes the window or tab in front, by shortcut or by its button."""
+    if cmd.verb == "el_press":
+        return bool(re.search(r"(^|> ?)close (all\b|(tab|window)s?\b)", element_name(cmd.args.get("element") or {}).strip(), re.I))
     return cmd.verb == "press" and set(cmd.args.get("keys", ())) == {"cmd", "w"}
 
 
@@ -150,6 +155,7 @@ class SafetyGuard:
         self.timeout_s = timeout_s
         self.hosts = hosts()
         self.task = ""
+        self.closed: list[str] = []  # what was closed for this request already
         self.window = ""  # the front app and its title
         self.typed = ""  # what this reply typed last: return sends it
         self._known: dict[tuple, bool] = {}
@@ -188,6 +194,8 @@ class SafetyGuard:
             return "passwords are the user's to type"
         if SHELLS.search(self.window) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ())):
             return "the terminal is the user's: it may be logged in to a server"
+        if SHELLS.search(self.window) and (quits(cmd) or shuts(cmd)) or cmd.verb == "close" and SHELLS.search(cmd.args["text"]):
+            return "closing the terminal would end what runs in it"
         if quits(cmd) and self.window.split(",")[0].strip().casefold() in self.hosts:
             return "Freefall runs inside this app and would stop with it"
         if el and POWER.search(step) and not POWER.search(self.task):
@@ -204,8 +212,10 @@ class SafetyGuard:
         if shuts(cmd) or cmd.verb == "close":
             app = cmd.args["text"] if cmd.verb == "close" else self.window.split(",")[0].strip()
             step = f'close "{app}"' if cmd.verb == "close" else f'close the window or tab in front: "{self.window[:120]}"'
-            if app and app.casefold() in self.task.casefold():
+            if app and app.casefold() in self.task.casefold() and not self._never(cmd, step) and (cmd.verb == "close" or not self.closed):
                 return True  # named by the user
+            if self.closed and cmd.verb != "close":
+                step += f' (closed for this request already: {"; ".join(self.closed[-4:])})'
         if self.typed and self.sends(cmd):
             step += f' after typing "{self.typed[-200:]}"'
         why = self._never(cmd, step)

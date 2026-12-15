@@ -9,6 +9,7 @@ so a point in the frame maps to the right place on screen with no other change.
 from __future__ import annotations
 
 import sys
+import time
 
 from ..types import DisplayGeometry
 
@@ -47,6 +48,32 @@ def active_pid() -> int | None:
         return int(AS.AXUIElementGetPid(app, None)[1]) if err == 0 and app is not None else None
     except Exception:
         return None
+
+
+def keyboard_to(pid: int) -> None:
+    """Give the keyboard to the app whose window is worked in, when the app that
+    has it shows no window at all. Closing an app's last window leaves it so,
+    and keys would go to it unseen. Spotlight and the like keep the keyboard."""
+    try:
+        import AppKit
+        import ApplicationServices as AS
+        import Quartz
+
+        now = active_pid()
+        if not now or now == pid:
+            return
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(now)
+        if app is None or app.activationPolicy() != 0:
+            return
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []:
+            if int(w["kCGWindowOwnerPID"]) == now and float(w.get("kCGWindowAlpha", 1.0)) > 0.05:
+                return
+        AS.AXUIElementSetAttributeValue(AS.AXUIElementCreateApplication(pid), "AXFrontmost", True)
+        end = time.monotonic() + 0.5
+        while active_pid() != pid and time.monotonic() < end:
+            time.sleep(0.01)
+    except Exception:
+        pass
 
 
 def front_window(display: DisplayGeometry) -> tuple | None:

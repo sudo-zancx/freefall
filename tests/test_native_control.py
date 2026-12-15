@@ -303,3 +303,38 @@ def test_close_shortcut_never_lands_on_another_app(monkeypatch):
     assert "another app" in res.error and not posted
     res, posted = press(11)
     assert res.error is None and posted
+
+
+def test_return_waits_for_the_typed_text(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from freefall.act import executor as ex
+    from freefall.clock import SessionClock
+
+    def run(values):
+        posted, left = [], list(values)
+        e = ex.Executor(SimpleNamespace(post=posted.append), SessionClock(), live=True)
+        e.local_elements = SimpleNamespace(_pid=11, line_typed=lambda: left.pop(0) if len(left) > 1 else left[0])
+        monkeypatch.setattr(ex, "active_pid", lambda: 11)
+        monkeypatch.setattr(ex, "keyboard_to", lambda pid: None)
+
+        async def go():
+            await e.execute(parse_line('type "Weather in Bristol"'), None)
+            before = len(posted)
+            res = await e.execute(parse_line("press return"), None)
+            return res.error, len(posted) > before
+
+        return asyncio.run(go())
+
+    assert run(["", "weather", "weather in bristol tomorrow"]) == (None, True)
+    assert run([None]) == (None, True)  # not a one-line field: nothing to compare
+    error, pressed = run(["youtube.com"])
+    assert "youtube.com" in error and not pressed
+
+
+def test_a_curly_apostrophe_is_the_same_name():
+    from freefall.elements import ElementTable
+
+    table = ElementTable("t", 0, 1, 1, {1: {"role": "AXButton", "title": "Don\u2019t Allow"}, 2: {"role": "AXButton", "title": "Allow"}})
+    assert table.find("Don't Allow", "el_press") == [1]

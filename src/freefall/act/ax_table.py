@@ -420,6 +420,22 @@ class LocalElements:
         except Exception:
             return False
 
+    def line_typed(self) -> str | None:
+        """What the one-line field with the text cursor holds; None when that
+        is something else, or the app does not say."""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.1)
+            e = _attr(AS, app, "AXFocusedUIElement")
+            if e is None or _attr(AS, e, "AXRole") not in {"AXTextField", "AXComboBox", "AXSearchField"} or _attr(AS, e, "AXSubrole") == "AXSecureTextField":
+                return None
+            got = _attr(AS, e, "AXValue")
+            return got if isinstance(got, str) else None
+        except Exception:
+            return None
+
     def ref(self, n: int):
         return getattr(self._table, "refs", {}).get(n)
 

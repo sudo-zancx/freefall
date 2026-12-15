@@ -29,6 +29,7 @@ from ..decide import base as dq
 from ..decide.base import Decider
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict
+from ..safety.guard import shuts
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
@@ -217,9 +218,11 @@ class Brain:
         self._menus = ""  # the menu commands the model was last told of
         self._spoke = False  # the user said something during this task that no turn has seen
         self._hears = 0  # how much of the transcript the model has been told
+        self._steps_before: list[str] = []
         self._look = True  # this turn came with a picture
         self._wants_look = False  # it asked for one and did nothing else
         self._hard = 0  # turns in a row in which something did not work
+        self.closed: list[str] = []  # titles of what was closed in this task
         self.guard = None  # safety.guard.SafetyGuard: told what is in front
         self._shown: str | None = None  # the window's controls and texts this turn, when no picture went with them
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
@@ -431,7 +434,7 @@ class Brain:
             if self.overlay:
                 self.overlay.say(cmd.args["text"])
         elif cmd.verb == "inspect" and self.cfg.text_turns and cmd.args.get("w", 0) * cmd.args.get("h", 0) >= 0.8 * frame.width * frame.height:
-            self._wants_look = self._turn_verbs <= {"inspect", "think", "note", "say", "wait"}
+            self._wants_look = True
             self._seen_view = None  # all of the view: the next turn's own picture is that
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
@@ -497,6 +500,13 @@ class Brain:
             self._opened = cmd.args["text"]
         if res.note:
             self.feedback.append(res.note)
+        if res.error is None and not self.cfg.dry_run and self.cfg.text_turns and shuts(cmd):
+            # Said out loud: the next turn shows another tab or window, which looks just like one still to close.
+            gone = getattr(self.table, "title", "") or "what was in front"
+            self.closed.append(gone)
+            if self.guard is not None:
+                self.guard.closed = self.closed
+            self.feedback.append(f'Closed: "{gone}". What is in front now is a different one that was there before: it stays, unless the user asked for that too.')
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
@@ -1034,6 +1044,11 @@ class Brain:
             output_tokens=getattr(pt, "output_tokens", None),
         )
         reply = "\n".join(line.strip() for line in "".join(text_parts).splitlines() if line.strip())
+        steps = [line for line in reply.splitlines() if line.startswith(("press ", "click ", "scroll "))]
+        if self.cfg.text_turns and len(steps) > 3 and steps == self._steps_before and not self._look:
+            self._wants_look = True
+            self.feedback.append("You sent the very same steps twice without looking. Here is the picture: choose the next ones from what it shows.")
+        self._steps_before = steps
         view = (reply, getattr(self.table, "title", ""), tuple(self._listed or ()), hash("\n".join(self._pages[0])))
         self._tried[view] = self._tried.get(view, 0) + 1
         self._repeats = self._tried[view] - 1 if reply else 0
