@@ -264,3 +264,42 @@ def test_a_route_opens_in_maps_and_nothing_else_does():
     assert ex.maps_address("directions: Bristol to Cardiff") == "maps://?saddr=Bristol&daddr=Cardiff&dirflg=d"
     assert ex.maps_address("map: a&b=c") == "maps://?q=a%26b%3Dc"
     assert ex.maps_address("https://x.com") is None and ex.open_locally("https://x.com") == "open takes an app name or a folder"
+
+
+def test_the_desk_says_what_shows_and_where_the_mouse_is():
+    from freefall.capture.desk import describe, windows_seen
+    from freefall.types import DisplayGeometry
+
+    screens = [DisplayGeometry(1, 0, 0, 1920, 1080, 1.0, True), DisplayGeometry(2, -1080, 0, 1080, 1920, 1.0, False)]
+    windows = windows_seen([
+        {"pid": 1, "app": "Safari", "title": "Christmas", "rect": (0, 0, 1000, 1000)},
+        {"pid": 2, "app": "Notes", "title": "Notes", "rect": (100, 100, 500, 500)},
+        {"pid": 3, "app": "Claude", "title": "Claude", "rect": (-1080, 0, 1080, 1920)}])
+    text = describe(screens, windows, (500, 500), 'link "Gifts"')
+    assert "Notes" not in text and 'Safari "Christmas"' in text
+    assert 'mouse is on the main screen, over Safari "Christmas", at link "Gifts"' in text
+
+
+def test_pace_is_one_of_three():
+    assert parse_line("pace fast").args["text"] == "fast"
+    assert isinstance(parse_line("pace warp"), Rejected)
+
+
+def test_close_shortcut_never_lands_on_another_app(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from freefall.act import executor as ex
+    from freefall.clock import SessionClock
+
+    def press(front):
+        posted = []
+        e = ex.Executor(SimpleNamespace(post=posted.append), SessionClock(), live=True)
+        e.local_elements = SimpleNamespace(_pid=11)
+        monkeypatch.setattr(ex, "active_pid", lambda: front)
+        return asyncio.run(e.execute(parse_line("press cmd+w"), None)), posted
+
+    res, posted = press(22)
+    assert "another app" in res.error and not posted
+    res, posted = press(11)
+    assert res.error is None and posted

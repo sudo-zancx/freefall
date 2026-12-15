@@ -13,12 +13,47 @@ public final class VoiceCall {
     public var onEnd: ((String?) -> Void)?  // nil, or why it could not go on
 
     private let engine = AVAudioEngine()
-    private var analyzer: SpeechAnalyzer?
-    private var feed: AsyncStream<AnalyzerInput>.Continuation?
     private var tasks: [Task<Void, Never>] = []
-    private var settled = "", open = ""
-    private var changed = 0.0, loud = 0.0
-    private var closing = false, live = false
+    private var locale = Locale(identifier: "en_US"), format: AVAudioFormat?
+    private var live = false
+    private var recent: [AVAudioPCMBuffer] = []  // the last half second, so a thought keeps its first word
+    private var floor = 0.15, rising = 0
+    private var now: Thought?
+    private var spoken: Task<Void, Never>?  // thoughts come out in the order they were said
+
+    /// One thing said, from just before the first sound to the pause after the
+    /// last: recognised on its own, so nothing is lost between two of them.
+    private final class Thought {
+        let feed: AsyncStream<AnalyzerInput>.Continuation
+        let text: Task<String, Never>
+        var loud = BuddyModel.now, changed = 0.0, seconds = 0.0
+
+        @MainActor init(locale: Locale, heard: @escaping @MainActor (String) -> Void) {
+            let (stream, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
+            self.feed = feed
+            text = Task {
+                let ears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+                let brain = SpeechAnalyzer(modules: [ears], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
+                let read = Task { @MainActor () -> String in
+                    var settled = "", open = ""
+                    do {
+                        for try await r in ears.results {
+                            if r.isFinal { settled += String(r.text.characters); open = "" } else { open = String(r.text.characters) }
+                            heard(VoiceCall.tidy(settled + open))
+                        }
+                    } catch {}
+                    return VoiceCall.tidy(settled + open)
+                }
+                do {
+                    // Returns when the sound ends; then everything heard is made final.
+                    if let last = try await brain.analyzeSequence(stream) { try await brain.finalizeAndFinish(through: last) } else { await brain.cancelAndFinishNow() }
+                } catch { await brain.cancelAndFinishNow() }
+                return await read.value
+            }
+        }
+
+        func end() { feed.finish() }
+    }
 
     public init() {}
 
@@ -35,12 +70,10 @@ public final class VoiceCall {
         guard live else { return }
         live = false
         if engine.isRunning { engine.inputNode.removeTap(onBus: 0); engine.stop() }
-        feed?.finish()
+        now?.end()
+        now = nil; recent = []
         tasks.forEach { $0.cancel() }
         tasks = []
-        if let a = analyzer { Task { await a.cancelAndFinishNow() } }
-        analyzer = nil
-        settled = ""; open = ""
         onLevel?(0)
         onEnd?(why)
     }
@@ -55,38 +88,24 @@ public final class VoiceCall {
             ?? usable.first(where: { $0.language.languageCode == here.language.languageCode }) else {
             return stop("This Mac has no speech model for your language yet")
         }
-        let ears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        let brain = SpeechAnalyzer(modules: [ears])
+        let ears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [ears]) else { return stop("No usable audio format") }
-        let (stream, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        analyzer = brain
-        self.feed = feed
-        try await brain.prepareToAnalyze(in: format)
-        try await brain.start(inputSequence: stream)
+        self.locale = locale; self.format = format
+        let first = SpeechAnalyzer(modules: [ears], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
+        try await first.prepareToAnalyze(in: format)  // the model is in memory before the first word
+        await first.cancelAndFinishNow()
         guard live else { return }
-        tasks.append(Task { [weak self] in
-            do {
-                for try await r in ears.results { self?.take(String(r.text.characters), final: r.isFinal) }
-            } catch { self?.stop(error.localizedDescription) }
-        })
-        tasks.append(Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(60))
-                await self?.breathe()
-            }
-        })
         if let file { try await play(file, as: format) } else { try listen(as: format) }
     }
 
     private func listen(as format: AVAudioFormat) throws {
         let input = engine.inputNode, natural = input.outputFormat(forBus: 0)
-        guard natural.sampleRate > 0, let convert = AVAudioConverter(from: natural, to: format), let feed else {
+        guard natural.sampleRate > 0, let convert = AVAudioConverter(from: natural, to: format) else {
             return stop("No microphone found")
         }
         input.installTap(onBus: 0, bufferSize: 1024, format: natural) { [weak self] b, _ in
-            if let out = Self.convert(b, convert, format) { feed.yield(AnalyzerInput(buffer: out)) }
-            let level = Self.level(b)
-            DispatchQueue.main.async { self?.heard(level) }
+            let level = Self.level(b), out = Self.convert(b, convert, format)
+            DispatchQueue.main.async { self?.take(out, level) }
         }
         engine.prepare()
         try engine.start()
@@ -102,39 +121,60 @@ public final class VoiceCall {
                 b.frameLength = size  // silence after the end, as on a real call
                 for c in 0..<Int(natural.channelCount) { memset(b.floatChannelData![c], 0, Int(size) * 4) }
             }
-            if let out = Self.convert(b, convert, format) { feed?.yield(AnalyzerInput(buffer: out)) }
-            heard(Self.level(b))
+            take(Self.convert(b, convert, format), Self.level(b))
             try await Task.sleep(for: .milliseconds(50))
         }
     }
 
-    private func heard(_ level: Double) {
-        guard live else { return }
-        if level > 0.12 { loud = BuddyModel.now }
+    /// Every piece of sound comes through here. The room's own noise sets what
+    /// counts as a voice; a pause after words ends a thought.
+    private func take(_ sound: AVAudioPCMBuffer?, _ level: Double) {
+        guard live, let sound else { return }
         onLevel?(level)
-    }
-
-    private func take(_ text: String, final: Bool) {
-        if final { settled += text; open = "" } else { open = text }
-        changed = BuddyModel.now
-        let now = (settled + open).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !now.isEmpty { onHeard?(now) }
-    }
-
-    /// A pause after words ends a thought.
-    private func breathe() async {
-        let t = BuddyModel.now
-        guard !closing, !(settled + open).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard t - changed > 0.45, t - loud > 0.65 || t - changed > 1.6 else { return }
-        closing = true
-        defer { closing = false }
-        if !open.isEmpty {
-            try? await analyzer?.finalize(through: nil)
-            for _ in 0..<20 where !open.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        let t = BuddyModel.now, long = Double(sound.frameLength) / sound.format.sampleRate
+        floor += (level - floor) * (level < floor ? 0.2 : now == nil ? 0.01 : 0.001)
+        let voice = level > floor + 0.1
+        if let said = now {
+            said.feed.yield(AnalyzerInput(buffer: sound))
+            said.seconds += long
+            if voice { said.loud = t }
+            let quiet = t - said.loud
+            if quiet > 0.6 && t - said.changed > 0.3 || quiet > 1.5 || said.seconds > 40 { finish(said) }
+            return
         }
-        let text = (settled + open).trimmingCharacters(in: .whitespacesAndNewlines)
-        settled = ""; open = ""
-        if let i = text.firstIndex(where: { $0.isLetter || $0.isNumber }) { onSaid?(String(text[i...])) }
+        recent.append(sound)
+        var kept = recent.reduce(0) { $0 + Double($1.frameLength) / $1.format.sampleRate }
+        while kept > 0.6, let old = recent.first { kept -= Double(old.frameLength) / old.format.sampleRate; recent.removeFirst() }
+        rising = voice ? rising + 1 : 0
+        guard rising >= 2 else { return }
+        rising = 0
+        let said = Thought(locale: locale) { [weak self] text in
+            guard let self, !text.isEmpty, self.live else { return }
+            self.now?.changed = BuddyModel.now
+            self.onHeard?(text)
+        }
+        recent.forEach { said.feed.yield(AnalyzerInput(buffer: $0)) }
+        recent = []
+        now = said
+    }
+
+    private func finish(_ said: Thought) {
+        said.end()
+        now = nil
+        let before = spoken
+        spoken = Task { [weak self] in
+            await before?.value
+            let text = await said.text.value
+            if let self, self.live, !text.isEmpty { self.onSaid?(text) }
+        }
+    }
+
+    /// Without what is not words: the recogniser writes noise as "-." or "....".
+    nonisolated static func tidy(_ text: String) -> String {
+        var s = text.replacingOccurrences(of: #"\.{2,}[,]?"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        guard let i = s.firstIndex(where: { $0.isLetter || $0.isNumber }) else { return "" }
+        return String(s[i...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     nonisolated static func convert(_ b: AVAudioPCMBuffer, _ c: AVAudioConverter, _ format: AVAudioFormat) -> AVAudioPCMBuffer? {

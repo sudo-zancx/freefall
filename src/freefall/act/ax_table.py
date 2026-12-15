@@ -12,6 +12,7 @@ goes on from pixels alone.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 
 from ..commands import element_name
@@ -494,6 +495,48 @@ class LocalElements:
             return ", ".join(out[:limit])
         except Exception:
             return ""
+
+    def close(self, name: str) -> tuple[str | None, str]:
+        """Close the windows of the app called `name`, or the window with that
+        title, by their own close buttons: no key that could land elsewhere.
+        (what went wrong or None, what happened)."""
+        import ApplicationServices as AS
+        import Quartz as Q
+
+        want = name.strip().casefold().removesuffix(".app")
+        own = os.getpid()
+        # From the window server: without a run loop NSWorkspace never learns of
+        # apps opened after this process started.
+        apps = {int(w["kCGWindowOwnerPID"]): str(w.get("kCGWindowOwnerName") or "")
+                for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListExcludeDesktopElements, Q.kCGNullWindowID) or []
+                if w.get("kCGWindowLayer") == 0 and int(w["kCGWindowOwnerPID"]) != own}
+        found = []
+        for whole in (True, False):  # the app of that name, else a window title with it
+            for pid, called in apps.items():
+                if whole != (called.casefold() == want):
+                    continue
+                app = AS.AXUIElementCreateApplication(pid)
+                AS.AXUIElementSetMessagingTimeout(app, 0.4)
+                for w in _attr(AS, app, "AXWindows") or []:
+                    if whole or want in str(_attr(AS, w, "AXTitle") or "").casefold():
+                        found.append((app, w))
+            if found:
+                break
+        if not found:
+            return f'no open window of "{name}"', ""
+        for app, w in found:
+            button = _attr(AS, w, "AXCloseButton")
+            if button is not None:
+                AS.AXUIElementPerformAction(button, "AXPress")
+        end = time.monotonic() + 1.2
+        while True:
+            left = [w for app, w in found if any(w == x for x in _attr(AS, app, "AXWindows") or [])]
+            if not left or time.monotonic() > end:
+                break
+            time.sleep(0.05)
+        if left:
+            return f'{len(left)} of {len(found)} windows of "{name}" stayed open: it may be asking something', ""
+        return None, f'{name}: {len(found)} window{"s" if len(found) > 1 else ""} closed, nothing of it is left to close'
 
     def menu(self, path: str) -> str | None:
         """Press a menu bar command of the app this reply works in: "File > New".

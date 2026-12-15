@@ -10,7 +10,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ..clock import SessionClock
-from ..commands import ELEMENT_VERBS, Command, element_name
+from ..capture.focus import active_pid
+from ..commands import ELEMENT_VERBS, Command, element_name, PACES
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
@@ -191,6 +192,7 @@ class Executor:
         self.held = HeldState()
         # A run with no app client (the command line) does these itself:
         self.local_elements = None  # ax_table.LocalElements: `press #N` acts on the control itself
+        self.pace = "normal"  # commands.PACES: the user sets it by asking, the model by `pace`
         self.system_prompt = None  # focus.system_prompt: no input while a macOS prompt is up
         self._shortcut_t = 0.0  # when the last key combination was pressed
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
@@ -296,8 +298,18 @@ class Executor:
                     res.error = await self.local_elements.app_in_front(name)
             res.injected = res.error is None
             return res
+        if cmd.verb == "close" and self.live:
+            if self.local_elements is None or not hasattr(self.local_elements, "close"):
+                res.error = "close needs accessibility"
+                return res
+            res.posted_t = self.clock.now()
+            res.error, res.note = await asyncio.to_thread(self.local_elements.close, cmd.args["text"])
+            res.injected = res.error is None
+            return res
         if cmd.verb == "glide":
             return await self._glide(cmd, frame, res)
+        if cmd.verb == "pace":
+            self.pace = cmd.args["text"].strip().lower()
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res
@@ -309,6 +321,13 @@ class Executor:
             await asyncio.sleep(0.08)
             while time.monotonic() < end and not await asyncio.to_thread(self.local_elements.takes_typing):
                 await asyncio.sleep(0.03)
+        if self.live and cmd.verb == "press" and set(cmd.args.get("keys") or ()) in ({"cmd", "q"}, {"cmd", "w"}):
+            # These go to whatever has the keyboard now, which can be another app than the one seen.
+            meant, now = getattr(self.local_elements, "_pid", None), await asyncio.to_thread(active_pid)
+            if meant and now != meant:
+                res.error = "another app has come to the front, so this would have closed the wrong thing; look again"
+                return res
+        leaving = getattr(self.local_elements, "_pid", None) if self.live and set(cmd.args.get("keys") or ()) == {"cmd", "q"} and cmd.verb == "press" else None
         if cmd.verb == "press" and len(cmd.args.get("keys") or []) > 1:
             self._shortcut_t = time.monotonic()
         try:
@@ -335,7 +354,22 @@ class Executor:
             self._keys_t = time.monotonic()
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
+        if leaving and res.error is None:
+            res.note = await self._gone(leaving)
         return res
+
+    async def _gone(self, pid: int) -> str:
+        """Did the app quit? Another one is in front the moment it has."""
+        import os
+
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return "The app has quit; what is in front now is another one, leave it alone."
+            await asyncio.sleep(0.05)
+        return "The app is still open: it may be asking something."
 
     async def _show(self, x: float, y: float, frame: Frame | None) -> None:
         """Move Freefall's pointer there the way a hand would: longer ways take
@@ -413,7 +447,7 @@ class Executor:
     async def _roll(self, res: ExecResult, x: float, y: float, dx: float, dy: float, bar=None, progress=None) -> None:
         """One flick: quick off, slow to rest."""
         far = max(abs(dx), abs(dy))
-        seconds = min(0.85, 0.22 + far / 4200)
+        seconds = min(0.85, 0.22 + far / 4200) * PACES[self.pace]
         at = await asyncio.to_thread(progress) if bar and dy else None
         home = pointer_position() if at is None and self.overlay is not None and self.overlay.running else None
         start, sent_x, sent_y, u = time.monotonic(), 0, 0, 0.0
@@ -441,7 +475,7 @@ class Executor:
         if not click and away < 6:
             return
         quick = click and now - t < 0.35
-        seconds = 0.09 if quick else min(0.42, 0.14 + 0.055 * math.log2(1 + away / 40))
+        seconds = 0.09 if quick else min(0.42, 0.14 + 0.055 * math.log2(1 + away / 40)) * PACES[self.pace]
         self._hand = (gx, gy, now + (0 if quick else seconds))
         self.overlay.fly(gx, gy, seconds, click=click)
         if not quick:
@@ -465,7 +499,7 @@ class Executor:
                 return res
             self.overlay.mark(cmd.args["kind"], rect, cmd.args["label"])
             self._hand = (rect[0] + rect[2], rect[1] + rect[3], time.monotonic())
-            await asyncio.sleep(0.55)  # let the line be drawn before the next thing happens
+            await asyncio.sleep(0.55 * PACES[self.pace])  # let the line be drawn before the next thing happens
         return res
 
     async def _post_events(self, res: ExecResult) -> None:

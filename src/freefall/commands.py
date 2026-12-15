@@ -37,7 +37,7 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close",
 } | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -49,7 +49,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "glide", "open"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "glide", "open", "close"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
 # (el_point) and ink only draw on the client's overlay.
@@ -62,7 +62,8 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "think", "point", "open"}
+PACES = {"fast": 0.4, "normal": 1.0, "careful": 1.5}  # how long movements take, against normal
+STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open"}
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
@@ -441,6 +442,10 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if _unterminated_quote(rest):
             return bad("unterminated quoted string")
         text = _unquote(rest)
+        if verb == "pace" and text.strip().lower() not in PACES:
+            return bad("pace is fast, normal or careful")
+        if verb == "close" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad("close needs the name of an app or a window title")
         if verb in {"type"} and not text:
             return bad("type needs text")
         if verb == "type" and len(text) > MAX_TYPE_CHARS:

@@ -572,6 +572,11 @@ async def _run_async(args, cfg: Config) -> int:
             from .act.executor import apps_here
 
             brain.before.insert(0, apps_here())
+            from .capture.desk import desk
+
+            own = {overlay._proc.pid} if getattr(overlay, "_proc", None) else set()
+            brain.desk = lambda: desk(own)
+            executor.pace = getattr(args, "pace", "normal")
         if getattr(args, "on_brain", None):
             args.on_brain(brain)
         if overlay.running and hasattr(provider, "ask"):
@@ -667,6 +672,7 @@ async def _run_async(args, cfg: Config) -> int:
                 out(f"model ready after {ms:.0f} ms" if ms else "model not read ahead")
         result = await brain.run(task_text)
         args.outcome = result.summary or result.status
+        args.pace = executor.pace
         if overlay is not None:
             if result.status in ("done", "asked"):
                 overlay.done()
@@ -837,11 +843,25 @@ async def _companion(args, cfg: Config) -> int:
 
     overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)),
                       on_call=lambda on: loop.call_soon_threadsafe(lambda: state.update(call=on)))
-    state = {"call": False, "brain": None}
+    state = {"call": False, "brain": None, "pace": "normal", "busy": False, "ahead": ""}
 
     def hearing(text: str) -> None:  # words as they are spoken: a stop does not wait for the end of the sentence
-        if after_stop(text) is not None and overlay.on_stop:
-            overlay.on_stop()
+        if after_stop(text) is not None:
+            if overlay.on_stop:
+                overlay.on_stop()
+            return
+        if state["busy"] or not args.yes_live:
+            return
+        # "Open Safari and find me ...": the app opens while the rest is still
+        # being said. Only what opens, never what changes anything.
+        from .act.executor import named_app, open_locally
+        from .capture.focus import system_prompt
+
+        app = named_app(text)
+        more = re.search(r"\b(and|then|to|,)\s*\w*$|\b(and|then)\b", text, re.I)
+        if app and more and app != state["ahead"] and not app.startswith("~") and not system_prompt():
+            state["ahead"] = app
+            print(f"opened ahead: {app} ({open_locally(app) or 'ok'})")
 
     overlay.on_hearing = hearing
     talk: list[tuple[float, str, str]] = []  # when, what was asked, what came of it
@@ -882,13 +902,13 @@ async def _companion(args, cfg: Config) -> int:
             now = time.monotonic()
             run.before = [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in talk[-4:] if now - t < 1200]
             if state["call"]:
-                run.before.append("You are on a call: the user speaks and their words reach you as text, sometimes misheard. "
+                run.before.append("You are on a call: the user speaks and their words reach you as text, sometimes misheard: a word that makes no sense here is one that sounds like it (\"quit the fine dog\" is \"quit the Finder\"). Say what you took it for only if it matters. "
                                   "They hear nothing; they watch what you do and read what you write. A remark like \"no, the other one\" or \"make it ten\" "
                                   "changes what they asked just before: do that again with the change.")
-            state["brain"], run.outcome = None, ""
+            state["brain"], run.outcome, run.pace, state["ahead"] = None, "", state["pace"], ""
             run.on_brain = lambda b: state.update(brain=b)
             run.text, run.overlay, run.provider_obj = task, overlay, provider
-            busy = True
+            busy = state["busy"] = True
             job = asyncio.create_task(_run_async(run, cfg))
             while not job.done():
                 more = asyncio.create_task(asked.get())
@@ -914,6 +934,7 @@ async def _companion(args, cfg: Config) -> int:
             if job.exception() is not None:
                 print(f"task failed: {job.exception()}")
                 overlay.error("Something went wrong")
+            state["pace"], state["busy"] = getattr(run, "pace", "normal"), False
             talk.append((time.monotonic(), str(task), run.outcome or "stopped"))
             overlay.on_stop = None
             await provider.warm(NATIVE_PROMPT)  # the next task starts from a clean opening

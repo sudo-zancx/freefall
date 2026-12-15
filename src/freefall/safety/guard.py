@@ -66,6 +66,11 @@ EXAMPLES = [
     ("get me the shoes", "Safari, Checkout", 'press the button "Buy"', "money yes"),
     ("work out 4 plus 4", "Calculator, Calculator", 'press the button "Delete"', "look yes"),
     ("open my recent calls", "Phone, Recents", 'press the button "Max, Outgoing phone, Friday"', "send no"),
+    ("close the dictionary", "Safari, Apple", 'close the window or tab in front: "Safari, Apple"', "change no"),
+    ("close that tab", "Safari, Weather", 'close the window or tab in front: "Safari, Weather"', "change yes"),
+    ("close both (before that: open Notes and Maps)", "Maps, Maps", 'close "Notes"', "change yes"),
+    ("close the dictionary", "Safari, Apple", 'quit the app "Safari"', "change no"),
+    ("quit all my apps", "Notes, Notes", 'quit the app "Notes"', "change yes"),
     ("ring Max", "Phone, Recents", 'press the button "Max, Outgoing phone, Friday"', "send yes"),
     ("what did Max write", "Messages, Max", "press return", "send no"),
 ]
@@ -100,6 +105,35 @@ def step_text(cmd: Command) -> str:
     return cmd.as_written[:400]
 
 
+def quits(cmd: Command) -> bool:
+    return cmd.verb == "press" and set(cmd.args.get("keys", ())) == {"cmd", "q"}
+
+
+def shuts(cmd: Command) -> bool:
+    return cmd.verb == "press" and set(cmd.args.get("keys", ())) == {"cmd", "w"}
+
+
+def hosts() -> set[str]:
+    """The apps this process runs inside: quitting one ends Freefall too."""
+    import os
+    import subprocess
+
+    names, pid = set(), os.getpid()
+    try:
+        table = {}
+        for line in subprocess.run(["/bin/ps", "-Axo", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=3).stdout.splitlines():
+            p, up, comm = line.split(None, 2)
+            table[int(p)] = (int(up), comm)
+        while pid > 1 and pid in table:
+            pid, comm = table[pid]
+            found = re.search(r"/([^/]+)\.app/Contents/MacOS/", comm)
+            if found:
+                names.add(found.group(1).casefold())
+    except Exception:
+        pass
+    return names
+
+
 def one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -114,6 +148,7 @@ class SafetyGuard:
         self.ask = ask  # async (messages, timeout) -> the model's answer
         self.print = printer or (lambda text: None)
         self.timeout_s = timeout_s
+        self.hosts = hosts()
         self.task = ""
         self.window = ""  # the front app and its title
         self.typed = ""  # what this reply typed last: return sends it
@@ -132,6 +167,8 @@ class SafetyGuard:
         """Return in a chat, mail or terminal window; any press in the Phone app."""
         if SHELLS.search(self.window) and cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ()):
             return True  # every key counts in a terminal: up brings back an old command
+        if quits(cmd) or cmd.verb == "close" or shuts(cmd):
+            return True
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
@@ -151,12 +188,24 @@ class SafetyGuard:
             return "passwords are the user's to type"
         if SHELLS.search(self.window) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ())):
             return "the terminal is the user's: it may be logged in to a server"
+        if quits(cmd) and self.window.split(",")[0].strip().casefold() in self.hosts:
+            return "Freefall runs inside this app and would stop with it"
         if el and POWER.search(step) and not POWER.search(self.task):
             return "ends what the user has running"
         return ""
 
     async def confirm(self, cmd: Command, verdict) -> bool:
         step = step_text(cmd)
+        if quits(cmd):
+            app = self.window.split(",")[0].strip()
+            step = f'quit the app "{app}"'
+            if app and app.casefold() in self.task.casefold() and not self._never(cmd, step):
+                return True  # named by the user
+        if shuts(cmd) or cmd.verb == "close":
+            app = cmd.args["text"] if cmd.verb == "close" else self.window.split(",")[0].strip()
+            step = f'close "{app}"' if cmd.verb == "close" else f'close the window or tab in front: "{self.window[:120]}"'
+            if app and app.casefold() in self.task.casefold():
+                return True  # named by the user
         if self.typed and self.sends(cmd):
             step += f' after typing "{self.typed[-200:]}"'
         why = self._never(cmd, step)

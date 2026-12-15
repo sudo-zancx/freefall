@@ -88,3 +88,22 @@ def test_stop_anywhere_in_what_was_said_stops():
 def test_nothing_is_typed_in_a_terminal(line):
     assert check(line, window="Terminal, root@server") == ("deny", [])
     assert check("press cmd+w", window="Terminal, root@server")[0] == "allow"
+
+
+def test_only_an_app_the_user_named_is_quit():
+    assert check("press cmd+q", task="close the dictionary", window="Dictionary, Dictionary") == ("allow", [])
+    result, asked = check("press cmd+q", task="close the dictionary", window="Safari, Apple", answer="change no")
+    assert result == "deny" and 'quit the app "Safari"' in asked[0]
+
+
+def test_the_app_freefall_runs_in_is_never_quit(monkeypatch):
+    from freefall.safety import guard
+
+    monkeypatch.setattr(guard, "hosts", lambda: {"claude"})
+    assert check("press cmd+q", task="quit claude", window="Claude, Claude", answer="change yes") == ("deny", [])
+
+
+def test_only_what_the_user_named_is_closed():
+    assert check('close "Dictionary"', task="close the dictionary", window="Dictionary, Dictionary") == ("allow", [])
+    assert check("press cmd+w", task="close the dictionary", window="Safari, My work", answer="change no")[0] == "deny"
+    assert check("press cmd+w", task="close that safari tab", window="Safari, My work") == ("allow", [])

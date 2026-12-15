@@ -212,6 +212,8 @@ class Brain:
         self.overlay = None  # overlay.Overlay for a run without the app
         self._number_hold = False
         self.before: list[str] = []  # earlier requests in this sitting and what came of them
+        self.desk = None  # capture.desk.desk: the screens, what shows on them, where the user's mouse is
+        self._fresh_words = False
         self._menus = ""  # the menu commands the model was last told of
         self._spoke = False  # the user said something during this task that no turn has seen
         self._hears = 0  # how much of the transcript the model has been told
@@ -685,8 +687,14 @@ class Brain:
         a = self.tasks.active()
         return self.tasks.notes(a.id if a else None)
 
+    def _before_that(self) -> str:
+        """The last request, for what "both" and "that one" mean."""
+        last = next((x for x in reversed(self.before) if x.startswith("Earlier the user asked: ")), "")
+        return f" (before that: {last.split(chr(34))[1][:120]})" if last.count(chr(34)) > 1 else ""
+
     def _new_words(self) -> list[str]:
         new, self._hears = self.transcript[self._hears:], len(self.transcript)
+        self._fresh_words = bool(new)
         return new
 
     def _blind(self, cmd: Command) -> str | None:
@@ -844,10 +852,14 @@ class Brain:
             )
             self._told = len(self.confirmed)
             if self.guard is not None:
-                self.guard.task, self.guard.window = self.task, f"{frame.meta.get('focus') or ''}, {title}"
+                self.guard.task, self.guard.window = " / ".join([self.task, *self.transcript[-2:]]) + self._before_that(), f"{frame.meta.get('focus') or ''}, {title}"
         else:
             context = self._long_context(frame, turn, table, look, cursor_px)
         self.feedback = []
+        if native and self.desk and (turn == 1 or self._fresh_words):
+            context += "\n" + await asyncio.to_thread(self.desk)
+        if native and self.executor.pace != "normal":
+            context += f"\nPace: {self.executor.pace}."
         if not look and not native:
             context += ("\nThis turn has no picture: the element list is the app as it is now, texts and values included. "
                         "Write inspect X Y W H to see something the list does not say.")
@@ -898,7 +910,8 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        think = native and hasattr(self.provider, "reasoning_effort") and (trouble or turn == 1 and len(self.task.split()) > 12)
+        think = native and hasattr(self.provider, "reasoning_effort") and (
+            self.executor.pace == "careful" or self.executor.pace == "normal" and (trouble or turn == 1 and len(self.task.split()) > 12))
         if native and hasattr(self.provider, "reasoning_effort"):
             # A moment's thought where it pays: before a long request, and when something did not work.
             self._effort = getattr(self, "_effort", self.provider.reasoning_effort)
@@ -1105,7 +1118,7 @@ class Brain:
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
             first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
             quiet = self.cfg.settle_quiet_s
-            if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait"}:
+            if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait", "pace"}:
                 self.feedback.append("Nothing changed on screen after your last steps.")
             if first is not None and quiet > 0:
                 deadline = self.clock.now() + 1.0
