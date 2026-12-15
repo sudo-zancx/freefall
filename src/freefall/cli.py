@@ -793,7 +793,7 @@ async def _companion(args, cfg: Config) -> int:
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
         return 2
-    print("Freefall is ready. Control-Option-Space opens it; Esc twice or Stop ends a task; Ctrl+C here quits.")
+    print("Freefall is ready. Click its menu bar icon or press Control-Shift-Space (or Control-Option-Space); Esc twice or Stop ends a task; Ctrl+C here quits.")
     from .brain.prompt import NATIVE_PROMPT
     from .providers import get_provider
 
