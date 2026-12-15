@@ -37,6 +37,9 @@ from .prompt import NATIVE_PROMPT, build_context, native_context, system_prompt
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
+MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop writes hundreds
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
@@ -202,6 +205,10 @@ class Brain:
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.overlay = None  # overlay.Overlay for a run without the app
+        self._number_hold = False
+        self._shown: str | None = None  # the window's controls and texts this turn, when no picture went with them
+        self._repeats = 0  # identical replies in a row after the first
+        self._refusals = 0  # steps the user did not allow
         self._told = 0  # how many of `confirmed` the model has been told about
         self._batch_failed = False  # a step of this reply failed: the rest is skipped
         self._listed: list[str] | None = None  # element lines as last sent in full or in part
@@ -399,6 +406,12 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the view now: "
                     "if every step of the task took effect, write done; otherwise do what is missing."
                 )
+            elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold:
+                self._number_hold = True  # ask once: the figure may come from an earlier window
+                self.print(f"  done held: {', '.join(wrong)} is not on screen")
+                self.feedback.append(
+                    f"You wrote done with {', '.join(wrong)}, but the front window does not show that. Read the texts it "
+                    "shows now. If the result is not what the task needs, do it again correctly; else write done with what it shows.")
             else:
                 self._done_summary = cmd.args["text"] or "done"
 
@@ -415,6 +428,8 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             self.confirmed.append(f"{cmd.as_written} (denied: {verdict.reason})")
             self._batch_failed = self.cfg.text_turns
+            if "not confirmed" in verdict.reason:
+                self._refusals += 1
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
@@ -425,7 +440,9 @@ class Brain:
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
             self._acted_unseen = True
-        status = "ok" if res.error is None else f"error: {res.error.split(';')[0]}"
+        # The gate reads these lines as context, so no words of an error go in: one
+        # that lists a "Delete" button or says "password" makes every later step look risky.
+        status = "ok" if res.error is None else "failed" if self.cfg.text_turns else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
         if verdict.action == "confirm":
@@ -560,6 +577,17 @@ class Brain:
             timing.extra["app_frame_seq"] = f.seq
 
     # ------------------------------------------------------------------- turn
+    def _unseen_numbers(self, text: str) -> list[str]:
+        """Numbers a done line claims that neither the task nor the controls
+        and texts of this turn's window contain."""
+        if not self.cfg.text_turns or self._shown is None:
+            return []
+
+        def numbers(t: str) -> set[str]:
+            return {m.replace(",", "").rstrip(".") for m in re.findall(r"\d[\d,]*(?:\.\d+)?", t)}
+
+        return sorted(numbers(text) - numbers(self.task) - numbers(self._shown))
+
     @staticmethod
     def _doing(cmd: Command) -> str:
         """What the status panel says while `cmd` runs."""
@@ -637,12 +665,12 @@ class Brain:
         if not self.cfg.text_turns or self.extra_images or getattr(self.provider, "_turns", None) is None:
             return False
         if not seen:
-            # A new window goes without a picture only when its named controls
-            # fill it (a calculator, a dialog): nothing is left to look at.
-            if table is None:
+            # A new window goes without a picture when its list is rich enough
+            # to work from: a clip costs a local server 1 to 5 s. Web pages and
+            # thin lists get the picture, and the model can ask for one.
+            if table is None or getattr(table, "web", False):
                 return False
-            named = [el for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el)]
-            if len(named) < 8 or sum(el["w"] * el["h"] for el in named) < 0.4 * frame.width * frame.height:
+            if sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el)) < 8:
                 return False
         if table is None or table.truncated:
             return False
@@ -676,6 +704,7 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
+        self._shown = None if look or not table else table.state_text(limit=200)
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
         if native:
             title = getattr(table, "title", "")
@@ -746,6 +775,7 @@ class Brain:
         timing_obj = None
 
         done_queued = False
+        over: list[str] = []  # set once the reply ran past MAX_STEPS
         done_taken_back: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
@@ -767,6 +797,14 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     if self.cfg.text_turns:
                         queue.put_nowait(p)  # in order: steps before it still run, steps after it do not
+                    continue
+                if self.cfg.text_turns and n_cmds >= MAX_STEPS:
+                    if not over:
+                        over.append(p.raw)
+                        self.print(f"reply cut after {MAX_STEPS} steps")
+                        self.feedback.append(
+                            f"Your reply was cut: only its first {MAX_STEPS} steps ran. Read what the window shows now and "
+                            "count what is still missing, or use a shorter way.")
                     continue
                 n_cmds += 1
                 t = ActionTiming(
@@ -802,6 +840,8 @@ class Brain:
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
+                if over:
+                    break
             else:
                 handle(parser.flush(), self.clock.now(), line_start)
             queue.put_nowait(None)
@@ -820,7 +860,7 @@ class Brain:
             if replan_task:
                 replan_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if stopped and aclose:
+            if (stopped or over) and aclose:
                 try:
                     await aclose()
                 except Exception:
@@ -840,7 +880,10 @@ class Brain:
             output_tokens=getattr(pt, "output_tokens", None),
         )
         reply = "\n".join(line.strip() for line in "".join(text_parts).splitlines() if line.strip())
+        if reply != self._last_reply:
+            self._repeats = 0
         if self.cfg.text_turns and reply and reply == self._last_reply and not self.cfg.dry_run:
+            self._repeats += 1
             self.feedback.append(
                 "You wrote exactly the same reply as last turn, and it ran again. Read the current state: if the task "
                 "is complete write done now; if not, do something different."
@@ -1130,6 +1173,18 @@ class Brain:
                 # the refusals as feedback.
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
+                break
+            if self._repeats >= 2:
+                # Told once that it repeats itself, and it did it again: more
+                # turns only press the same buttons over and over.
+                result.status, result.summary = "asked", "Stopped: I kept repeating the same steps without getting further."
+                self._log("stuck", turn=turn)
+                break
+            if self._refusals and self.cfg.text_turns:
+                # The user said no, or was not there to say yes. Trying the same
+                # thing another way would go around their answer.
+                result.status, result.summary = "asked", "Stopped: a step needed your OK and did not get it."
+                self._log("asked", turn=turn, said=result.summary)
                 break
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another

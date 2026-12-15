@@ -55,6 +55,7 @@ struct StatusPanel: View {
         .padding(.horizontal, 15)
         .frame(height: 46)
         .onAppear { typing = true }
+        .onDisappear { typing = false }
         .transition(.identity)
     }
 

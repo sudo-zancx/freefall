@@ -159,8 +159,9 @@ done "result"             the whole task is complete; give the answer or what wa
 How a turn works:
 - You get the front window: its controls by name, the texts it shows, sometimes a picture. No picture means the list says it all.
 - Write every step you can foresee in one reply, up to 14 lines, also steps in a window or app an earlier line opens: each step waits for its control. Stop only where you must read something first. You see the result after every reply, so do not end with wait or inspect.
-- Use names exactly as listed. Buttons are pressed (press "7"), never typed. #N in the list is a control without a name of its own: press #N, type #N "text".
+- Use names exactly as listed. Buttons are pressed (press "7"), never typed. A control listed as, say, #12 has no name of its own: press #12, type #12 "text".
 - No line break inside type text: to submit, write press return on its own line.
+- Count repeated steps exactly; where the app has a direct way, use that: in Calculator type the whole sum, type "45+67*2", then press return.
 - A failed step skips the steps after it. Then do it another way: a name from the list, a menu path, a shortcut.
 - Write done alone, after you have seen that it worked, with the result the window shows now, not the one you expect.
 
@@ -189,7 +190,7 @@ def native_context(*, task: str, turn: int, window: str, elements: list[str] | N
         lines.append("Feedback: " + " | ".join(feedback[-4:]))
     if held not in ("", "none"):
         lines.append(f"Held keys: {held}")
-    lines.append(f"Front window: {window}" + ("" if picture else " (no picture this turn)"))
+    lines.append(f"Front window: {window}" + ("" if picture else " (no picture; inspect 0 0 1000 1000 gets one)"))
     lines += elements or ["(no controls listed: work from the picture)"]
     if last_turn:
         lines.append("This is the last turn: finish or say what is missing.")

@@ -96,9 +96,22 @@ def test_no_input_while_macos_asks_the_user(line):
     assert "only they may answer" in res.error and not res.injected and not res.events
 
 
-def test_a_press_inside_the_app_cannot_reach_a_prompt_and_runs():
-    e = live(prompt="SecurityAgent")
+def test_named_presses_run_only_beside_a_prompt_that_is_its_own_window():
+    e = live(prompt="UserNotificationCenter")
     assert asyncio.run(e.execute(parse('press "7"'), None)).error is None
+    for owner in ("SecurityAgent", "LocalAuthenticationRemoteService", "coreautha"):
+        e = live(prompt=owner)  # a password sheet can be inside the app's window
+        assert "only they may answer" in asyncio.run(e.execute(parse('press "7"'), None)).error
+        assert e.local_elements.acts == []
+
+
+def test_the_prompt_itself_is_never_pressed():
+    from types import SimpleNamespace
+
+    e = live(prompt="UserNotificationCenter")
+    frame = SimpleNamespace(meta={"focus": "UserNotificationCenter"})
+    assert "only they may answer" in asyncio.run(e.execute(parse('press "7"'), frame)).error
+    assert e.local_elements.acts == []
 
 
 @pytest.mark.parametrize("task,lines", [

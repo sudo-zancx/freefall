@@ -67,7 +67,7 @@ def put_pointer(point) -> None:
     Quartz.CGAssociateMouseAndMouseCursorPosition(True)
 
 
-GO_MENU = {"Desktop", "Documents", "Downloads"}
+GO_MENU = {"Desktop", "Documents", "Downloads", "Applications"}
 
 
 def named_app(task: str) -> str | None:
@@ -94,6 +94,10 @@ def named_app(task: str) -> str | None:
         if m and (best is None or len(name) > len(best)):
             best = name
     return best
+
+
+ASKING = "macOS is asking the user a permission or password question: only they may answer it. Say so and stop"
+SEPARATE_PROMPTS = {"UserNotificationCenter"}  # never part of another app's window
 
 
 def reflex(task: str) -> list[str] | None:
@@ -140,17 +144,25 @@ class Executor:
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
         if self.live and self.system_prompt is not None and cmd.verb in INPUT_VERBS - {"wait", "release"}:
-            # Mouse and key events go to whatever is in front, so a prompt could
-            # take them. A press through accessibility reaches only the control
-            # it names, in the app being worked in, so it needs no check here.
+            # Mouse and key events go to whatever is in front, so a prompt could take them.
             if await asyncio.to_thread(self.system_prompt):
-                res.error = "macOS is asking the user a permission or password question: only they may answer it. Say so and stop"
+                res.error = ASKING
                 return res
         if cmd.verb in ELEMENT_VERBS:
             if self.local_elements is None:
                 # Only a client that sent the element table can act on its ids.
                 res.error = "element commands need a client with an element table"
                 return res
+            if self.live and self.system_prompt is not None:
+                # The permission pop-up is a window of its own process, so a press
+                # that names a control of another app cannot answer it. Password
+                # and sign-in sheets can sit inside the app's own window: there
+                # nothing at all is pressed.
+                owner = await asyncio.to_thread(self.system_prompt)
+                front = frame.meta.get("focus") if frame is not None else None
+                if owner and (owner not in SEPARATE_PROMPTS or front == owner):
+                    res.error = ASKING
+                    return res
             el, n = cmd.args["element"], cmd.args["el"]
             if not n:  # a control that was not on screen when the line was written
                 if not self.live:
@@ -181,6 +193,14 @@ class Executor:
                 res.posted_t, res.injected = self.clock.now(), True
                 await asyncio.sleep(0.02)  # keeps the order of quick presses visible and gives the app a beat
             else:
+                if el.get("off"):  # it has been scrolled into view; find out where it is now
+                    await asyncio.sleep(0.15)
+                    found = await self.local_elements.resolve(element_name(el), cmd.verb)
+                    if isinstance(found, str) or found[1].get("off"):
+                        res.error = "that control is scrolled out of view and cannot be pressed from here"
+                        return res
+                    n, el, frame = found
+                    x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
                 # No accessibility action on this control: a real click on its centre.
                 click = Command("click", {"x": x, "y": y, "button": "left", "count": 1}, cmd.raw, cmd.index)
                 res = await self.execute(click, frame)
@@ -199,8 +219,8 @@ class Executor:
                 return res
             name = cmd.args.get("text", "")
             res.posted_t = self.clock.now()  # the app can be on screen before `open` returns
-            place = name.rstrip("/").removeprefix(str(Path.home()) + "/").removeprefix("~/")
-            if self.local_elements is not None and place in GO_MENU and place != name:
+            place = name.rstrip("/").removeprefix(str(Path.home()) + "/").removeprefix("~/").removeprefix("/")
+            if self.local_elements is not None and place in GO_MENU and name.startswith(("~", "/")):
                 # Finder goes there itself. `open` would need this process to
                 # have access to the folder, and macOS would stop to ask.
                 res.error = await asyncio.to_thread(open_locally, "Finder") or await self.local_elements.app_in_front("Finder")

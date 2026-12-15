@@ -195,11 +195,34 @@ public final class OverlayController {
         guard panels.indices.contains(here) else { return }
         if on {
             panels[here].makeKeyAndOrderFront(nil)
+            focusField(in: panels[here])
         } else {
             for p in panels where p.isKeyWindow {
+                p.makeFirstResponder(nil)
                 p.orderOut(nil)
                 p.orderFrontRegardless()
             }
+        }
+    }
+
+    /// SwiftUI's focus request is lost when the panel opens a second time, and
+    /// keys without a focused field would go nowhere or to the app behind. So
+    /// the field is made first responder here, as soon as it is in the window.
+    private func focusField(in panel: NSPanel, tries: Int = 30) {
+        guard model.composing, tries > 0 else { return }
+        func find(_ v: NSView?) -> NSTextField? {
+            guard let v else { return nil }
+            if let t = v as? NSTextField, t.isEditable { return t }
+            for s in v.subviews { if let t = find(s) { return t } }
+            return nil
+        }
+        if let field = find(panel.contentView), panel.isKeyWindow {
+            if field.currentEditor() == nil { panel.makeFirstResponder(field) }
+            if field.currentEditor() != nil { return }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.focusField(in: panel, tries: tries - 1)
         }
     }
 

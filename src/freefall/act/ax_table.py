@@ -59,6 +59,7 @@ def to_frame(rect, view, width: int, height: int) -> tuple[int, int, int, int] |
 
 
 ROWS = {"AXRow", "AXCell"}
+SCROLLED = {"AXRow", "AXButton", "AXLink", "AXCheckBox", "AXPopUpButton"}  # listed even when scrolled out of view
 
 
 def _first_text(AS, elem, limit: int = 12) -> str | None:
@@ -106,8 +107,13 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
             if isinstance(role, str) and role in ACTIONABLE:
                 rect = _rect(AS, elem)
                 box = to_frame(rect, view, frame.width, frame.height) if rect else None
+                off = box is None and rect is not None and role in SCROLLED and rect[2] > 0 and rect[3] > 0
+                if off:
+                    box = (0, 0, 1, 1)
                 if box and not (role == "AXButton" and _attr(AS, elem, "AXSubrole") in WINDOW_BUTTONS):
                     el = {"role": role, "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
+                    if off:
+                        el["off"] = True
                     for key, attr in TEXT_ATTRS:
                         v = _attr(AS, elem, attr)
                         if isinstance(v, (str, int, float)) and str(v).strip():
@@ -128,6 +134,12 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 queue.extend(list(children))
     except Exception:
         return None
+    gone = [n for n, el in out.items() if el.get("off") and not element_name(el)]
+    if gone:
+        kept = [n for n in out if n not in set(gone)]
+        refs = {i: refs[n] for i, n in enumerate(kept, 1)}
+        out = {i: out[n] for i, n in enumerate(kept, 1)}
+
     def inside(a: dict, b: dict) -> bool:
         cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
         return b["x"] <= cx <= b["x"] + b["w"] and b["y"] <= cy <= b["y"] + b["h"]
@@ -156,6 +168,20 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
 
 def _live_text(AS, elem) -> tuple:
     return tuple(_attr(AS, elem, a) for a in ("AXRole", "AXTitle", "AXDescription"))
+
+
+def _sidebar_cell(AS, row):
+    """The cell that takes AXOpen when `row` belongs to a sidebar like the
+    Finder's, whose rows accept a selection and then go nowhere. Only for
+    sidebars: in a file list, AXOpen would open the file."""
+    outline = _attr(AS, row, "AXParent")
+    if str(_attr(AS, outline, "AXDescription") or "").casefold() != "sidebar":
+        return None
+    for cell in list(_attr(AS, row, "AXChildren") or [])[:1]:
+        err, names = AS.AXUIElementCopyActionNames(cell, None)
+        if err == 0 and "AXOpen" in (names or []):
+            return cell
+    return None
 
 
 class LocalElements:
@@ -208,6 +234,8 @@ class LocalElements:
             for now, then in ((title, el.get("title")), (label, el.get("label"))):
                 if then and isinstance(now, str) and " ".join(now.split())[:200] != then:
                     return "stale_target: the control changed"
+            if el.get("off"):
+                AS.AXUIElementPerformAction(elem, "AXScrollToVisible")
             if verb != "el_press" or el["role"] in FIELDS:
                 err = AS.AXUIElementSetAttributeValue(elem, "AXFocused", True)
                 old = _attr(AS, elem, "AXValue")
@@ -215,8 +243,13 @@ class LocalElements:
                     # Typing replaces a one-line field, so a repeated step does no harm.
                     all_of_it = AS.AXValueCreate(AS.kAXValueCFRangeType, (0, len(old.encode("utf-16-le")) // 2))
                     AS.AXUIElementSetAttributeValue(elem, "AXSelectedTextRange", all_of_it)
+            elif el["role"] == "AXRow" and (cell := _sidebar_cell(AS, elem)) is not None:
+                err = AS.AXUIElementPerformAction(cell, "AXOpen")
             elif el["role"] == "AXRow":
                 err = AS.AXUIElementSetAttributeValue(elem, "AXSelected", True)
+                time.sleep(0.03)
+                if not _attr(AS, elem, "AXSelected"):
+                    return "unsupported"  # some lists (Finder's sidebar) take it and do nothing
             elif el["role"] in PRESSABLE:
                 err = AS.AXUIElementPerformAction(elem, "AXPress")
             else:

@@ -66,6 +66,7 @@ class HeldState:
 
 # Pixels per scroll "line" in the screenshot space the model sees.
 SCROLL_PX_PER_LINE = 40
+TYPE_SINGLY = 80  # up to this length every character is a key press of its own
 TYPE_CHUNK = 20  # CGEventKeyboardSetUnicodeString handles up to 20 UTF-16 units
 
 
@@ -118,9 +119,14 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
 
     if v == "type":
         text = a["text"]
+        # Apps that read keys themselves (Calculator) take only the first
+        # character of an event: type "45" arrived there as 4. Longer texts go
+        # to text fields, which take whole chunks. Characters that combine
+        # (accents, emoji sequences) must stay together.
+        size = 1 if len(text) <= TYPE_SINGLY and text.isascii() else TYPE_CHUNK
         evs = []
-        for i in range(0, len(text), TYPE_CHUNK):
-            evs.append(OSEvent("unicode", text=text[i : i + TYPE_CHUNK], flags=f))
+        for i in range(0, len(text), size):
+            evs.append(OSEvent("unicode", text=text[i : i + size], flags=f))
         return evs
 
     if v == "press":

@@ -101,6 +101,8 @@ class ElementTable:
                 line += " = " + quote(value[:PROMPT_VALUE_CHARS])
             if el.get("enabled") is False:
                 line += " (disabled)"
+            if el.get("off"):
+                line = line.split(" @")[0] + " (scrolled out of view; press works)"
             out.append(line)
         return out
 

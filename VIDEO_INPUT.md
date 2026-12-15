@@ -160,3 +160,28 @@ granted to the process that ran it). Freefall.app itself was not run.
 All are in `tests/test_chatgpt_provider.py`: the Codex CLI on this Mac cannot turn off `shell_tool`,
 which that provider requires. `app/scripts/test.sh`: 195 Swift tests pass (plain `swift test` runs none
 of them with Command Line Tools only).
+
+## Speed work, 15 December 2026
+
+Measured with `freefall companion` on the Mac and Qwen 4 35B on Basalt 0.7.3 over the LAN. Single
+runs of each task, from submitted request to finished, with the result read back from the app.
+
+| Request | Time |
+|---|---|
+| Open the Downloads folder | 0.2 to 0.6 s |
+| System Settings, Sound or Displays page | 0.4 to 0.6 s |
+| Calculator: one sum | 1.4 to 1.9 s |
+| Calculator: 2 to the power of 10 by multiplying | 2.8 s |
+| Dictionary: look up a word | 1.8 s |
+| Finder: is Safari in Applications | 3.2 s |
+| System Settings: which macOS version | 3.4 s |
+
+- Requests that say exactly what to open run without the model (`reflex`), through the same safety gate.
+- Every task branches off one exchange the server has already read (`warm`). A shared system prompt alone was
+  not reused by the server: 2.2 s to the first token against 0.2 s.
+- Short ASCII text is typed one character per event. Calculator kept only the first character of a longer event.
+- One reply runs at most 40 steps. Three identical replies in a row, or a step the user did not allow, end the run.
+- Beside a macOS permission pop-up (`UserNotificationCenter`), presses by name in another app still run. Mouse and
+  key input does not. Beside password and sign-in prompts nothing runs.
+
+Not covered: web pages, long multi-app tasks and repeated runs for reliability figures. There is no shell tool.

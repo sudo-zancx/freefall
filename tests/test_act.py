@@ -175,8 +175,11 @@ def test_hold_applies_flags_to_clicks_and_release_all():
 
 
 def test_type_chunks_and_scroll_direction():
-    evs = plan('type "' + "x" * 45 + '"')
-    assert [len(e.text) for e in evs] == [20, 20, 5]
+    evs = plan('type "' + "x" * 105 + '"')
+    assert [len(e.text) for e in evs] == [20, 20, 20, 20, 20, 5]
+    # Apps that read keys themselves take one character per event.
+    assert [e.text for e in plan('type "45+6"')] == ["4", "5", "+", "6"]
+    assert [e.text for e in plan('type "caf\u00e9"')] == ["caf\u00e9"]
     sc = plan("scroll 10 10 0 400")[1]
     assert sc.kind == "scroll" and sc.dy < 0  # positive DY = scroll down = negative wheel
     assert plan("scroll 10 10 0 -5")[1].dy == 1

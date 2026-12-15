@@ -335,6 +335,19 @@ def test_a_dry_run_through_the_loop_clicks_where_the_model_pointed(live):
     assert (round(down.x), round(down.y)) == (320, 360)
 
 
+def test_a_runaway_reply_is_cut_and_a_repeating_run_ends(live):
+    from freefall.brain.loop import MAX_STEPS
+
+    _, state = live
+    state["replies"] = ["".join(f"press {'a' if i % 2 else 'b'}\n" for i in range(150))] * 6
+    brain, backend, _ = brain_on(video_provider(), max_turns=6, text_turns=True, done_needs_look=True)
+    brain.decider.answers["step_done"] = 0.1
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("count"))
+    assert result.status == "asked" and "repeating" in result.summary, (result, brain.confirmed[-3:])
+    assert result.turns == 3 and result.commands == 3 * MAX_STEPS
+
+
 def test_the_loop_reads_a_screen_change_ahead_while_it_waits(live):
     seen, _ = live
     p = video_provider()
