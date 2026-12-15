@@ -92,6 +92,7 @@ class OpenAICompatibleProvider:
         self.video_fps = 2
         self._system: str | None = None
         self._turns: list[dict] = []
+        self._base: list[dict] = []  # the opening every conversation shares once `warm` has run
         self._last_seq = 0
         # Clips read into the server's cache ahead of the next turn (`observe`).
         # They open that turn's message, so the turn itself adds only text.
@@ -113,10 +114,34 @@ class OpenAICompatibleProvider:
     def reset_session(self) -> None:
         """Forget the running video conversation (a new one starts on the next turn)."""
         self._system = None
-        self._turns = []
+        self._turns = list(self._base)
         self._last_seq = 0
         self._pending = []
         self._pending_seq = 0
+
+    async def warm(self, system: str) -> float | None:
+        """Have the server read the system prompt before a task needs it.
+
+        Every task then branches off this one short exchange, whose end the
+        server keeps a checkpoint of. Sharing only the system prompt is not
+        enough for that (Basalt 0.7.3: first token after 0.2 s against 2.2 s).
+        Also wakes a server that unloaded the model. Milliseconds, or None.
+        """
+        if self.screen_input != "video" or self._streaming:
+            return None
+        base = [{"role": "user", "content": "Get ready for the next task."}, {"role": "assistant", "content": 'note "ready"'}]
+        payload = self._base_payload(base[0], 1, stream=False)
+        payload["messages"] = [{"role": "system", "content": system}, base[0]]
+        started = time.monotonic()
+        try:
+            await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
+                            base_url=self.base_url, timeout=120)
+        except Exception:
+            return None
+        self._base = base
+        self.reset_session()
+        self._system = system
+        return round((time.monotonic() - started) * 1000, 1)
 
     def _clip_part(self, screen: Sequence[Frame]) -> dict:
         data, _w, _h = clips.clip_from_frames(screen, edge=self.video_edge, count=self.video_frames, fps=self.video_fps)

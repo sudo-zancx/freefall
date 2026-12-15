@@ -491,7 +491,7 @@ async def _run_async(args, cfg: Config) -> int:
     tele = Telemetry(cfg.runs_dir, clock)
     out(f"freefall {__version__} | mode={'LIVE' if live else 'dry-run (nothing is injected)'} | session {tele.session_id}")
 
-    provider = get_provider(cfg.provider, cfg)
+    provider = getattr(args, "provider_obj", None) or get_provider(cfg.provider, cfg)
     decider_spec = cfg.decider
     if not _vendor_has_key(cfg, decider_spec):
         out(f"decider {decider_spec}: key missing, using offline 'local' decider")
@@ -613,17 +613,36 @@ async def _run_async(args, cfg: Config) -> int:
             return 2
         out(f"task: {task_text}")
         if live and video and executor.local_elements is not None:
-            from .act.executor import named_app
-            from .commands import Command
+            from .act.executor import named_app, reflex
+            from .brain.loop import RunResult
+            from .brain.prompt import NATIVE_PROMPT
 
-            app = await asyncio.to_thread(named_app, task_text)
-            if app:  # one step ahead: the app is up before the model has read the task
+            if overlay is not None:
+                overlay.label("Thinking")
+            ready = None
+            if getattr(provider, "_base", None) == []:  # a task of its own; the companion has done this already
+                ready = asyncio.create_task(provider.warm(NATIVE_PROMPT))
+            told: list[str] = []
+            quick = await asyncio.to_thread(reflex, task_text)
+            app = None if quick else await asyncio.to_thread(named_app, task_text)
+            steps = quick or ([f'open "{app}"'] if app else [])  # one step ahead of the model
+            for line in steps:
+                error = await _reflex_step(line, brain, gate, executor, ring, task_text)
+                out(f"{line} without the model: {error or 'ok'}")
+                told.append(f"{line} ({error or 'ok'})")
+                if error:
+                    break
+            if quick and not error:
+                result = RunResult(status="done", summary=f"{quick[-1].split(chr(34))[1].removeprefix('~/')} is open")
+                out(f"result: done without the model: {result.summary}")
                 if overlay is not None:
-                    overlay.label("Working", f"Opening {app}")
-                opened = await executor.execute(Command("open", {"text": app}, f'open "{app}"', 0), None)
-                out(f"opened {app} ahead" if opened.error is None else f"could not open {app} ahead: {opened.error}")
-                if opened.error is None:
-                    brain.hints.append(f"{app} has just been opened for this task and is in front.")
+                    overlay.done()
+                return 0
+            if told:
+                brain.hints.append("Already done for this task: " + "; ".join(told))
+            if ready is not None:
+                ms = await ready
+                out(f"model ready after {ms:.0f} ms" if ms else "model not read ahead")
         result = await brain.run(task_text)
         if overlay is not None:
             if result.status in ("done", "asked"):
@@ -741,6 +760,26 @@ def cmd_run(args) -> int:
         return 130
 
 
+async def _reflex_step(line: str, brain, gate, executor, ring, task: str) -> str | None:
+    """Run one line the user's own words spelled out. It passes the same
+    safety gate and executor as the model's lines. None, or what went wrong."""
+    from .act.ax_table import LocalElements
+    from .commands import Command, parse_line
+    from .elements import ElementTable
+
+    cmd = parse_line(line, elements=ElementTable("ahead", 0, 1, 1, {}, late=True))
+    if not isinstance(cmd, Command) or not isinstance(executor.local_elements, LocalElements):
+        return "not understood"
+    frames = ring.latest(1)
+    frame = frames[-1] if frames else None
+    verdict = await gate.finalize(cmd, await gate.assess(cmd, frame, f"Task: {task}"))
+    if verdict.action == "deny":
+        return f"denied: {verdict.reason}"
+    if brain.overlay:
+        brain.overlay.label("Working", brain._doing(cmd))
+    return (await executor.execute(cmd, frame)).error
+
+
 async def _companion(args, cfg: Config) -> int:
     from copy import copy
 
@@ -755,11 +794,28 @@ async def _companion(args, cfg: Config) -> int:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
         return 2
     print("Freefall is ready. Control-Option-Space opens it; Esc twice or Stop ends a task; Ctrl+C here quits.")
-    warm = asyncio.create_task(_ping(cfg.provider, cfg))  # loads the model before the first task needs it
+    from .brain.prompt import NATIVE_PROMPT
+    from .providers import get_provider
+
+    provider = get_provider(cfg.provider, cfg)
+    busy = False
+
+    async def stay_ready() -> None:
+        """Read the opening again now and then: a server that unloads an idle
+        model would make the next task wait a minute for it."""
+        while True:
+            await asyncio.sleep(120)
+            if not busy:
+                await provider.warm(NATIVE_PROMPT)
+
+    ms = await provider.warm(NATIVE_PROMPT)
+    print(f"model ready ({ms:.0f} ms)" if ms else "the model server did not answer; tasks will wait for it")
+    keep = asyncio.create_task(stay_ready())
     try:
         while (task := await asked.get()) is not None:
             run = copy(args)
-            run.text, run.overlay = task, overlay
+            run.text, run.overlay, run.provider_obj = task, overlay, provider
+            busy = True
             job = asyncio.create_task(_run_async(run, cfg))
             while not job.done():
                 more = asyncio.create_task(asked.get())
@@ -774,9 +830,11 @@ async def _companion(args, cfg: Config) -> int:
                 print(f"task failed: {job.exception()}")
                 overlay.error("Something went wrong")
             overlay.on_stop = None
+            await provider.warm(NATIVE_PROMPT)  # the next task starts from a clean opening
+            busy = False
         return 0
     finally:
-        warm.cancel()
+        keep.cancel()
         overlay.close()
 
 

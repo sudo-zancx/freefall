@@ -89,12 +89,29 @@ def test_press_goes_to_the_control_and_posts_no_mouse_events():
     assert e.local_elements.acts == [(1, "el_press")]
 
 
-@pytest.mark.parametrize("line", ['press "7"', 'type "x"', "press return", "click 5 5"])
+@pytest.mark.parametrize("line", ['type in "Search" "x"', 'type "x"', "press return", "click 5 5"])
 def test_no_input_while_macos_asks_the_user(line):
     e = live(prompt="SecurityAgent")
     res = asyncio.run(e.execute(parse(line), None))
-    assert "only they may answer" in res.error and not res.injected
-    assert e.local_elements.acts == []
+    assert "only they may answer" in res.error and not res.injected and not res.events
+
+
+def test_a_press_inside_the_app_cannot_reach_a_prompt_and_runs():
+    e = live(prompt="SecurityAgent")
+    assert asyncio.run(e.execute(parse('press "7"'), None)).error is None
+
+
+@pytest.mark.parametrize("task,lines", [
+    ("Open the Downloads folder in Finder.", ['open "~/Downloads"']),
+    ("Open Finder", ['open "Finder"']),
+    ("Open Finder and show Recents", ['open "Finder"', 'press "Recents"']),
+    ("Open Finder and delete the last file", None),
+    ("Open Finder and show the first file and the last", None),
+    ("In Finder", None),
+    ("What is in Finder?", None),
+])
+def test_only_fully_understood_requests_skip_the_model(task, lines):
+    assert ex.reflex(task) == lines
 
 
 def test_late_names_are_looked_up_only_in_the_app_of_this_reply():

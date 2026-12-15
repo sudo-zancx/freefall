@@ -32,7 +32,7 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
-from .prompt import build_context, system_prompt
+from .prompt import NATIVE_PROMPT, build_context, native_context, system_prompt
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
@@ -202,6 +202,7 @@ class Brain:
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.overlay = None  # overlay.Overlay for a run without the app
+        self._told = 0  # how many of `confirmed` the model has been told about
         self._batch_failed = False  # a step of this reply failed: the rest is skipped
         self._listed: list[str] | None = None  # element lines as last sent in full or in part
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
@@ -571,6 +572,42 @@ class Brain:
         return {"type": "Typing", "press": f"Pressing {a.get('keys') or a.get('key') or 'a key'}", "scroll": "Scrolling",
                 "drag": "Dragging", "hold": "Holding a key"}.get(cmd.verb, "Clicking")
 
+    def _long_context(self, frame: Frame, turn: int, table, look: bool, cursor_px) -> str:
+        a = self.tasks.active()
+        context = build_context(
+            task=self.task,
+            frame=frame,
+            turn=turn,
+            max_turns=self.cfg.max_turns,
+            held=self.executor.held.describe(),
+            confirmed=self.confirmed,
+            feedback=self.feedback,
+            tasks_summary="" if self.cfg.text_turns else self.tasks.summary(),
+            notes=self.tasks.notes(a.id if a else None),
+            transcript=self.transcript,
+            cursor_px=cursor_px,
+            hints=self.hints,
+            dry_run=self.cfg.dry_run,
+            space=self.space,
+            elements=self._element_lines(table, look),
+            elements_truncated=bool(table and table.truncated),
+            guide=self.cfg.guide,
+            background=self.cfg.background,
+        )
+        focus = frame.meta.get("focus")
+        if focus is not None:
+            title = getattr(table, "title", "")
+            context += (f"\nView: you see only the front window ({focus or 'unknown app'}{', titled ' + quote(title) if title else ''}), "
+                        "not the whole screen. If the task is not about this window, leave everything in it alone, its "
+                        'dialogs too, and start with open "App Name".')
+        if getattr(self.provider, "frames_wanted", 0) and not self.cfg.dry_run and not self.cfg.guide:
+            # A model that sees its own earlier one-line turns keeps writing one line a turn.
+            context += ("\nPace: write ALL the steps you can already foresee in this one reply, one per line, up to 14 lines, "
+                        "also for a window that a step opens. Stop only where you must read something first. "
+                        "The app is shown to you again after every reply: no wait, no inspect at the end. "
+                        "If the texts shown already prove the whole task done, write only done with the result they show.")
+        return context
+
     def _element_lines(self, table, look: bool) -> list[str] | None:
         """The element list for this turn. On a turn without a picture the
         model still has the last list in its conversation, so when the same
@@ -639,46 +676,25 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
-        a = self.tasks.active()
-        context = build_context(
-            task=self.task,
-            frame=frame,
-            turn=turn,
-            max_turns=self.cfg.max_turns,
-            held=self.executor.held.describe(),
-            confirmed=self.confirmed,
-            feedback=self.feedback,
-            tasks_summary="" if self.cfg.text_turns else self.tasks.summary(),
-            notes=self.tasks.notes(a.id if a else None),
-            transcript=self.transcript,
-            cursor_px=cursor_px,
-            hints=self.hints,
-            dry_run=self.cfg.dry_run,
-            space=self.space,
-            elements=self._element_lines(table, look),
-            elements_truncated=bool(table and table.truncated),
-            guide=self.cfg.guide,
-            background=self.cfg.background,
-        )
-        focus = frame.meta.get("focus")
-        if focus is not None:
+        native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
+        if native:
             title = getattr(table, "title", "")
-            context += (f"\nView: you see only the front window ({focus or 'unknown app'}{', titled ' + quote(title) if title else ''}), "
-                        "not the whole screen. If the task is not about this window, leave everything in it alone, its "
-                        'dialogs too, and start with open "App Name".')
-        if getattr(self.provider, "frames_wanted", 0) and not self.cfg.dry_run and not self.cfg.guide:
-            # A model that sees its own earlier one-line turns keeps writing one line a turn.
-            context += ("\nPace: write ALL the steps you can already foresee in this one reply, one per line, up to 14 lines, "
-                        "also for a window that a step opens. Stop only where you must read something first. "
-                        "The app is shown to you again after every reply: no wait, no inspect at the end. "
-                        "If the texts shown already prove the whole task done, write only done with the result they show.")
+            context = native_context(
+                task=self.task, turn=turn, last_turn=turn >= self.cfg.max_turns,
+                window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
+                elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
+                feedback=self.feedback, hints=self.hints, held=self.executor.held.describe(), transcript=self.transcript,
+            )
+            self._told = len(self.confirmed)
+        else:
+            context = self._long_context(frame, turn, table, look, cursor_px)
         self.feedback = []
-        if not look:
+        if not look and not native:
             context += ("\nThis turn has no picture: the element list is the app as it is now, texts and values included. "
                         "Write inspect X Y W H to see something the list does not say.")
         images = (list(frames) if look else []) + self.extra_images
         self.extra_images = []
-        prompt = system_prompt(self.space, pointer=self.pointer is not None and not self.cfg.guide, elements=bool(table) or self.cfg.text_turns and self.elements is not None,
+        prompt = NATIVE_PROMPT if native else system_prompt(self.space, pointer=self.pointer is not None and not self.cfg.guide, elements=bool(table) or self.cfg.text_turns and self.elements is not None,
                                guide=self.cfg.guide, named=self.cfg.text_turns)
         messages = [Message("system", prompt), Message("user", context)]
         ahead = len(getattr(self.provider, "_pending", ()))

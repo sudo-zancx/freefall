@@ -96,6 +96,33 @@ def named_app(task: str) -> str | None:
     return best
 
 
+def reflex(task: str) -> list[str] | None:
+    """The command lines for a request that says exactly what to do, or None
+    when it needs thinking: "open Notes", "open the Downloads folder in
+    Finder", "open System Settings and show the Displays page". All of the
+    request must be understood; a single word left over goes to the model."""
+    import re
+
+    start = named_app(task)
+    if start is None:
+        return None
+    bare = start.removeprefix("~/")
+    text = task.strip().rstrip(".!").strip()
+    m = re.match(rf"(?:please\s+)?(?:(?:open|launch|start|show|go to|switch to|bring up)(?:\s+up)?|in)\s+(?:the\s+|my\s+)?{re.escape(bare)}"
+                 r"(?:\s+(?:app|folder))?(?:\s+in\s+(?:the\s+)?finder)?", text, re.I)
+    if not m:
+        return None
+    rest = text[m.end():]
+    lines = [f'open "{start}"']
+    if not rest.strip():
+        return None if re.match(r"(?:please\s+)?in\b", text, re.I) else lines
+    m = re.fullmatch(r"\s*(?:,\s*)?(?:and\s+|then\s+|and then\s+)?(?:show(?:\s+me)?|go to|open|select|switch to)\s+(?:the\s+)?"
+                     r"([\w&’' -]{2,40}?)(?:\s+(?:page|pane|panel|tab|section|settings))?", rest, re.I)
+    if not m or re.search(r"\b(and|then|or|with|for|to|in|of|first|last|next|new|my|all)\b", m.group(1), re.I):
+        return None
+    return lines + [f'press "{m.group(1).strip()}"']
+
+
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
         self.backend = backend
@@ -112,8 +139,11 @@ class Executor:
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
-        if self.live and self.system_prompt is not None and (cmd.verb in ELEMENT_VERBS or cmd.verb in INPUT_VERBS - {"wait", "release"}):
-            if self.system_prompt():
+        if self.live and self.system_prompt is not None and cmd.verb in INPUT_VERBS - {"wait", "release"}:
+            # Mouse and key events go to whatever is in front, so a prompt could
+            # take them. A press through accessibility reaches only the control
+            # it names, in the app being worked in, so it needs no check here.
+            if await asyncio.to_thread(self.system_prompt):
                 res.error = "macOS is asking the user a permission or password question: only they may answer it. Say so and stop"
                 return res
         if cmd.verb in ELEMENT_VERBS:
