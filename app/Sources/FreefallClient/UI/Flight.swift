@@ -23,6 +23,26 @@ public struct Flight: Equatable, Sendable {
         return Flight(start: s, control: c, end: t, duration: Theme.Buddy.flightDuration(d), startTime: time)
     }
 
+    /// A hand's way of getting there: quick off the mark, slowing into the
+    /// target, on a slightly bent path that bends either way.
+    public static func reach(from s: CGPoint, to t: CGPoint, at time: Double, seconds: Double, bend: Double) -> Flight {
+        let dx = t.x - s.x, dy = t.y - s.y
+        let d = max(0.001, hypot(dx, dy))
+        let lift = min(d * 0.12, 70) * bend
+        let c = CGPoint(x: s.x + dx * 0.55 - dy / d * lift, y: s.y + dy * 0.55 + dx / d * lift)
+        var f = Flight(start: s, control: c, end: t, duration: max(0.05, seconds), startTime: time)
+        f.hand = true
+        return f
+    }
+    public var hand = false
+
+    /// Minimum-jerk profile, shifted early: the speed peaks before half way.
+    public static func handEase(_ u: Double) -> Double {
+        let v = pow(u, 0.78)
+        return v * v * v * (10 - 15 * v + 6 * v * v)
+    }
+    func ease(_ u: Double) -> Double { hand ? Self.handEase(u) : Self.easeInOutCubic(u) }
+
     public static func easeInOutCubic(_ u: Double) -> Double {
         u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2
     }
@@ -44,7 +64,7 @@ public struct Flight: Equatable, Sendable {
     /// Position, tilt (degrees) and scale of the Drop at `time`.
     public func pose(at time: Double) -> (point: CGPoint, tilt: Double, scale: Double) {
         let u = progress(at: time)
-        let e = Self.easeInOutCubic(u)
+        let e = ease(u)
         let tan = tangent(e)
         // Rotate toward travel; the Drop's tip points up-left (-135 deg) at rest.
         var angle = atan2(tan.y, tan.x) * 180 / .pi + 135
@@ -64,7 +84,7 @@ public struct Flight: Equatable, Sendable {
             let t = time - Double(i) * Theme.Buddy.trailStep
             guard t > startTime else { break }
             let k = Double(i - 1) / Double(n - 1)
-            out.append((point(Self.easeInOutCubic(progress(at: t))), CGFloat(7 - 6 * k), 0.45 * (1 - k)))
+            out.append((point(ease(progress(at: t))), CGFloat(7 - 6 * k), 0.45 * (1 - k)))
         }
         return out
     }

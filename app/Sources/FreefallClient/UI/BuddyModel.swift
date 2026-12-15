@@ -39,13 +39,15 @@ public final class BuddyModel: ObservableObject {
             guard style == .say else { return false }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
+            return time > start + typed + 3 + Self.secondsPerWord * words + Theme.Duration.slow
         }
+        /// Reading time: an answer of 50 words stays about 18 seconds.
+        static let secondsPerWord = 0.3
         public func opacity(at time: Double) -> Double {
             guard style == .say else { return 1 }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
+            let fadeStart = start + typed + 3 + Self.secondsPerWord * words
             return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
         }
     }
@@ -78,6 +80,15 @@ public final class BuddyModel: ObservableObject {
         /// Draw only inside these rects (the target app's windows, global
         /// points); nil draws anywhere.
         public var clip: [CGRect]?
+        /// A hand-drawn line (global points), drawn over `drawTime` seconds from `start`.
+        public var stroke: [CGPoint] = []
+        public var start: Double = 0
+        public var drawTime: Double = 0
+        public func drawn(at t: Double) -> Double {
+            guard drawTime > 0 else { return 1 }
+            let u = min(1, max(0, (t - start) / drawTime))
+            return u * u * (3 - 2 * u)
+        }
         public var fade: Double = 0.8
 
         public func opacity(at t: Double) -> Double {
@@ -109,6 +120,16 @@ public final class BuddyModel: ObservableObject {
     @Published public private(set) var composing = false
     @Published public var draft = ""
     public var onSubmit: ((String) -> Void)?
+    /// On a call the microphone is open and the panel stays up.
+    @Published public private(set) var inCall = false
+    public var onCall: ((Bool) -> Void)?
+    public func call(_ on: Bool) {
+        guard on != inCall else { return }
+        inCall = on
+        if on { compose(false); if state != .working { pose.tip = Displays.pointer } }
+        if !on { setMicLevel(0); if bubble?.style == .transcript { bubble = nil } }
+        onCall?(on)
+    }
     /// Keyboard focus for the panel, set by the overlay that owns the windows.
     var onComposing: ((Bool) -> Void)?
 
@@ -215,6 +236,50 @@ public final class BuddyModel: ObservableObject {
         if ink.count > 24 { ink.removeFirst(ink.count - 24) }
     }
 
+    /// Draw around `r` by hand, the pointer tracing the line.
+    public func mark(_ kind: String, around r: CGRect, note: String) {
+        let t = Self.now, seconds = kind == "underline" ? 0.28 : 0.42
+        let from = pose.tip
+        let line = Strokes.make(kind, around: r, from: from)
+        guard let first = line.first else { return }
+        let reach = Theme.Motion.reduce ? 0 : min(0.3, 0.1 + Double(hypot(first.x - from.x, first.y - from.y)) / 4000)
+        hasActed = true
+        if reach > 0 {
+            flight = Flight.reach(from: from, to: first, at: t, seconds: reach, bend: Double.random(in: -1...1))
+            quiet = true
+        }
+        let box = line.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+        var i = Ink(shape: kind, rect: box, color: Theme.Palette.pointer, until: t + 14, text: nil)
+        i.stroke = line
+        i.start = t + reach
+        i.drawTime = Theme.Motion.reduce ? 0 : seconds
+        draw(i)
+        if !note.isEmpty {
+            var l = Ink(shape: "label", rect: box, color: Theme.Palette.pointer, until: t + 14, text: note)
+            l.start = t + reach + seconds * 0.8
+            l.drawTime = 0.18
+            draw(l)
+        }
+    }
+
+    /// A paper note on the screen the pointer is on; new ones go below.
+    public func sticky(_ text: String) {
+        let t = Self.now
+        var i = Ink(shape: "sticky", rect: CGRect(origin: pose.tip, size: .zero), color: .yellow, until: .infinity, text: text)
+        i.start = t
+        i.drawTime = Theme.Motion.reduce ? 0 : 0.22
+        stickies += 1
+        if ink.filter({ $0.shape == "sticky" }).count >= 4, let old = ink.firstIndex(where: { $0.shape == "sticky" }) { ink.remove(at: old) }
+        draw(i)
+    }
+    private var stickies = 0
+
+    /// The task is over: notes and marks stay long enough to be read.
+    public func retireInk(after seconds: Double = 12) {
+        let t = Self.now
+        for k in ink.indices where ink[k].until > t + seconds { ink[k].until = t + seconds }
+    }
+
     /// `clear`, and Esc: every drawing goes at once.
     public func clearInk() {
         if !ink.isEmpty { ink.removeAll() }
@@ -237,6 +302,7 @@ public final class BuddyModel: ObservableObject {
         let t = Self.now
         holdUntil = nil
         hasActed = true
+        quiet = false
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
@@ -253,6 +319,17 @@ public final class BuddyModel: ObservableObject {
             DispatchQueue.main.async { self.fly(to: target) { c.resume() } }
         }
     }
+
+    /// Move like a hand, for `seconds`. `click`: a press lands with it.
+    public func reach(to target: CGPoint, seconds: Double, click: Bool) {
+        guard !Theme.Motion.reduce else { return fly(to: target) }
+        holdUntil = nil
+        hasActed = true
+        quiet = !click
+        flight = Flight.reach(from: pose.tip, to: target, at: Self.now, seconds: seconds, bend: Double.random(in: -1...1))
+    }
+    /// The flight under way ends without a click.
+    private var quiet = false
 
     public func clickRipple(at p: CGPoint) { ripple = (p, Self.now) }
 
@@ -279,8 +356,11 @@ public final class BuddyModel: ObservableObject {
                 p.trail = []
                 p.tilt = 0
                 p.scale = 1
-                clickRipple(at: f.end)
+                if !quiet { clickRipple(at: f.end) }
+                quiet = false
             }
+        } else if let i = ink.last(where: { !$0.stroke.isEmpty && t >= $0.start && t < $0.start + $0.drawTime }) {
+            p.tip = Strokes.point(on: i.stroke, at: i.drawn(at: t))  // the pen
         } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
             // Critically-damped-ish spring toward pointer + rest offset.
             let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
@@ -317,6 +397,51 @@ public final class BuddyModel: ObservableObject {
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
+    }
+}
+
+/// Lines as a hand draws them: a circle that overshoots its start, an
+/// underline with a little sway, an arrow with its head.
+public enum Strokes {
+    public static func make(_ kind: String, around r: CGRect, from: CGPoint) -> [CGPoint] {
+        switch kind {
+        case "underline":
+            let y = r.maxY + 3, sway = Double.random(in: 1...2.5)
+            return (0...24).map { k in
+                let u = Double(k) / 24
+                return CGPoint(x: r.minX - 3 + (r.width + 6) * u, y: y + sin(u * .pi * 1.3) * sway - u)
+            }
+        case "arrow":
+            let side: CGFloat = r.minX > 120 ? -1 : 1
+            let tip = CGPoint(x: side < 0 ? r.minX - 6 : r.maxX + 6, y: r.midY)
+            let tail = CGPoint(x: tip.x + side * 78, y: tip.y + 46)
+            let mid = CGPoint(x: tip.x + side * 50, y: tip.y + 4)
+            var line = (0...20).map { k -> CGPoint in
+                let u = Double(k) / 20, a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, c = u * u
+                return CGPoint(x: a * tail.x + b * mid.x + c * tip.x, y: a * tail.y + b * mid.y + c * tip.y)
+            }
+            line += [CGPoint(x: tip.x + side * 14, y: tip.y - 9), tip, CGPoint(x: tip.x + side * 13, y: tip.y + 11)]
+            return line
+        case "highlight":
+            let b = r.insetBy(dx: -4, dy: -3)
+            return [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.maxX, y: b.maxY),
+                    CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.minX, y: b.minY)]
+        default:
+            let rx = r.width / 2 + max(9, r.width * 0.07), ry = r.height / 2 + max(8, r.height * 0.22)
+            let start = Double.random(in: -2.5 ... -2.0), wobble = Double.random(in: 0...6)
+            return (0...64).map { k in
+                let u = Double(k) / 64, a = start + u * 2 * .pi * 1.07
+                let g = 1 + 0.018 * sin(a * 2 + wobble) + 0.035 * u
+                return CGPoint(x: r.midX + cos(a) * rx * g, y: r.midY + sin(a) * ry * g)
+            }
+        }
+    }
+
+    /// The point a fraction `u` of the way along the line.
+    public static func point(on line: [CGPoint], at u: Double) -> CGPoint {
+        guard line.count > 1 else { return line.first ?? .zero }
+        let at = min(max(u, 0), 1) * Double(line.count - 1), k = min(Int(at), line.count - 2), f = at - Double(k)
+        return CGPoint(x: line[k].x + (line[k + 1].x - line[k].x) * f, y: line[k].y + (line[k + 1].y - line[k].y) * f)
     }
 }
 

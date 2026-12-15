@@ -185,3 +185,19 @@ runs of each task, from submitted request to finished, with the result read back
   key input does not. Beside password and sign-in prompts nothing runs.
 
 Not covered: web pages, long multi-app tasks and repeated runs for reliability figures. There is no shell tool.
+
+## Judgment, web pages and calls, 15 December 2026
+
+- **Web pages** are read whole as one document from the browser's accessibility tree (`act/webpage.py`): text,
+  headings and every control with its state (chosen, open, greyed out), on screen or not. 1,013 nodes took 62 ms on a
+  large shop page. After the first read only changed lines are sent. Pressing something off screen scrolls it in first.
+- **Scrolling** goes to a named thing or moves the pane under the pointer (`scroll to "Chip"`, `scroll down`,
+  `scroll right "Accessories"`). Vertical scrolls move the app's own scroll bar, so the user's pointer stays put;
+  sideways scrolls inside a page use wheel events and borrow it for a moment.
+- **Safety** is a short question to the same local model (`safety/guard.py`), about 0.55 s, only for steps whose words
+  could matter. Spending money, typing passwords and running a typed terminal command are always blocked.
+- **No limits** on rounds or time in the companion. It ends when done, stopped, or repeating itself.
+- **Calls**: the microphone button in the panel (or Start a Call on the menu bar icon's right click) keeps the
+  microphone open. Speech is recognised on the Mac (macOS 26, `VoiceCall.swift`); nothing is recorded or sent as audio.
+  Words spoken during a task reach the next turn at once. `FREEFALL_CALL_FILE` plays a file instead, for tests.
+- **Thinking**: low effort before a long request and after a step that did not work; none otherwise.

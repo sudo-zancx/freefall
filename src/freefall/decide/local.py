@@ -15,7 +15,7 @@ from .base import Answer, Question
 # Irreversible, high-risk actions only: sending, deleting, paying, credentials.
 RISKY = re.compile(
     r"\b(send|sent|reply|forward|publish|post|tweet|delete|remove|erase|trash|empty\s+trash|"
-    r"permanently|uninstall|format|rm\s+-rf|drop\s+table|buy|purchase|pay|payment|checkout|"
+    r"permanently|uninstall|format|rm\s+-rf|drop\s+table|buy|purchase|pay|payment|checkout|check\s+out|subscribe|free\s+trial|"
     r"place\s+order|order\s+now|transfer|wire|password|passcode|credentials?)\b",
     re.I,
 )

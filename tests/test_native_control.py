@@ -117,6 +117,7 @@ def test_the_prompt_itself_is_never_pressed():
 @pytest.mark.parametrize("task,lines", [
     ("Open the Downloads folder in Finder.", ['open "~/Downloads"']),
     ("Open Finder", ['open "Finder"']),
+    ("hey can you open finder", ['open "Finder"']),
     ("Open Finder and show Recents", ['open "Finder"', 'press "Recents"']),
     ("Open Finder and delete the last file", None),
     ("Open Finder and show the first file and the last", None),
@@ -178,3 +179,58 @@ def test_only_a_yes_from_the_panel_is_a_yes():
     assert run_confirm(ask + "print('answer', d['confirm'], 'no', flush=True); sys.stdin.read()") is False
     assert run_confirm(ask) is False  # the panel went away
     assert asyncio.run(Overlay(argv=["/nonexistent"]).confirm(Command("type", {}, "x", 1), None)) is False
+
+
+def test_no_clicking_about_without_a_picture():
+    from freefall.brain.loop import Brain, BrainConfig
+
+    b = Brain.__new__(Brain)
+    b.cfg, b.elements, b._look = BrainConfig(text_turns=True), object(), False
+    assert "no picture" in b._blind(parse("click 5 5"))
+    assert b._blind(parse('press "7"')) is None
+    b._look = True
+    assert b._blind(parse("click 5 5")) is None
+
+
+def test_marks_name_what_they_are_drawn_around():
+    cmd = parse('circle "From $3,999" "this one"')
+    assert (cmd.verb, cmd.args) == ("mark", {"kind": "circle", "find": "From $3,999", "label": "this one"})
+    assert parse('sticky "a\\nb"').args["text"] == "a\nb"
+    assert parse("circle 100 100 20").verb == "circle"  # Guide's own form is unchanged
+
+
+def test_scroll_goes_to_things_not_to_the_middle():
+    for line, args in {'scroll to "Tech Specs"': {"way": "to", "px": 0, "find": "Tech Specs"},
+                       "scroll down": {"way": "down", "px": 0, "find": ""},
+                       "scroll up 300": {"way": "up", "px": 300, "find": ""},
+                       'scroll right "Accessories"': {"way": "right", "px": 0, "find": "Accessories"}}.items():
+        cmd = parse(line)
+        assert (cmd.verb, cmd.args) == ("glide", args)
+    assert parse("scroll 5 5 0 300").verb == "scroll"
+
+
+def test_words_spoken_during_a_task_reach_the_next_turn_once():
+    from freefall.brain.loop import Brain
+
+    b = Brain.__new__(Brain)
+    b.transcript, b._hears, b._spoke, stops = [], 0, False, []
+    b.interrupt = stops.append
+    b.hear("no, the cheaper one")
+    assert b._spoke and stops and b._new_words() == ["no, the cheaper one"] and b._new_words() == []
+
+
+def test_a_page_says_which_choice_is_open_and_only_what_changed():
+    from freefall.act.webpage import changes, document, open_choices
+
+    def opt(title, **k):
+        return {"role": "AXRadioButton", "title": title, "chosen": False, **k}
+
+    c = {1: opt("16-inch", chosen=True), 2: opt("Space Black"), 3: opt("Silver"), 4: opt("M5 Max", enabled=False), 5: opt("M5 Pro", enabled=False)}
+    lines = [("## Size", None), ("", 1), ("## Color", None), ("", 2), ("", 3), ("## Chip", None), ("", 4), ("", 5), ("From $3,399", None)]
+    before = document(lines, c)
+    assert before[1] == 'option "16-inch" (chosen)' and before[6] == 'option "M5 Max" (greyed out)'
+    assert open_choices(before)[0].startswith('"Color" (option "Space Black"')
+    c[2]["chosen"] = True
+    now = document(lines, c)
+    assert open_choices(now) == [] and changes(before, now) == ["## Color", 'option "Space Black" (chosen)']
+    assert changes(before, ["another page"]) is None and changes(now, now) == []

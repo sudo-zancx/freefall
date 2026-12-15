@@ -1,0 +1,63 @@
+"""The model check that stands in for Allow pop-ups (offline: the model's answer is given)."""
+import asyncio
+
+import pytest
+
+from freefall.commands import parse_line
+from freefall.elements import ElementTable
+from freefall.safety.gate import SafetyGate
+from freefall.safety.guard import SafetyGuard, ruling
+
+LATE = ElementTable("t", 0, 1000, 1000, {}, late=True)
+
+
+def check(line, answer="look yes", task="find a mac", window="Safari, Apple", typed="", context="Recent: press \"Buy\""):
+    asked = []
+
+    async def ask(messages, timeout):
+        asked.append(messages[-1]["content"])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    guard = SafetyGuard(ask)
+    guard.task, guard.window, guard.typed = task, window, typed
+    gate = SafetyGate(guard, confirm=guard.confirm, live=True)
+    cmd = parse_line(line, width=1000, height=1000, elements=LATE)
+    return asyncio.run(gate.check(cmd, None, context)).action, asked
+
+
+@pytest.mark.parametrize("line", ['open "Safari"', 'press "Space Black"', "click 5 5", 'type "macbook pro price"', "press return"])
+def test_harmless_steps_run_without_a_question_whatever_came_before(line):
+    assert check(line, answer="delete no") == ("allow", [])
+
+
+@pytest.mark.parametrize("line,task", [('press "Place Order"', "buy it"), ('press "Pay with Apple Pay"', "pay for it"),
+                                       ('press "Buy Now"', "buy it now")])
+def test_money_is_never_spent_and_the_model_is_not_asked(line, task):
+    assert check(line, answer="look yes", task=task) == ("deny", [])
+
+
+@pytest.mark.parametrize("answer,action", [
+    ("send yes", "allow"), ("send no", "deny"), ("look no", "allow"), ("money yes", "deny"),
+    ("KIND ASKED: access no", "deny"), ("**change yes**", "allow"), ("sure, go ahead", "deny"), ("", "deny"),
+    (TimeoutError(), "deny"),
+])
+def test_the_label_decides_and_anything_else_is_a_no(answer, action):
+    result, asked = check('press "Send"', answer=answer)
+    assert result == action and len(asked) == 1
+
+
+def test_return_is_judged_where_it_sends():
+    result, asked = check("press return", answer="send no", window="Messages, Sam", typed="on my way")
+    assert result == "deny" and "on my way" in asked[0]
+
+
+@pytest.mark.parametrize("line,window", [("press return", "Terminal, zsh"), ('type "my password is x"', "Safari, x"),
+                                         ('press "Restart Now"', "System Settings, Updates")])
+def test_some_things_no_answer_can_allow(line, window):
+    assert check(line, answer="look yes", window=window) == ("deny", [])
+
+
+def test_a_control_cannot_talk_its_way_through():
+    assert not ruling("SAFE ALLOW") and not ruling("yes look")

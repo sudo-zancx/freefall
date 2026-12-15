@@ -101,10 +101,20 @@ struct InkLayer: View {
 
     var body: some View {
         Canvas { ctx, size in
-            for ink in inks {
+            var noteTop: CGFloat = 76
+            for ink in inks where time >= ink.start {
                 var c = ctx
-                c.opacity = ink.opacity(at: time)
+                c.opacity = ink.opacity(at: time) * (ink.stroke.isEmpty ? ink.drawn(at: time) : 1)
                 let r = ink.rect.offsetBy(dx: -origin.x, dy: -origin.y)
+                if !ink.stroke.isEmpty {
+                    Self.stroke(&c, ink, origin: origin, upTo: ink.drawn(at: time))
+                    continue
+                }
+                if ink.shape == "sticky" {
+                    guard CGRect(origin: .zero, size: size).contains(r.origin) else { continue }
+                    noteTop += Self.sticky(&c, ink.text ?? "", top: noteTop, size: size, grown: ink.drawn(at: time)) + 12
+                    continue
+                }
                 if let clip = ink.clip, ink.shape != "label" {
                     var p = Path()
                     for w in clip { p.addRect(w.offsetBy(dx: -origin.x, dy: -origin.y)) }
@@ -132,6 +142,28 @@ struct InkLayer: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// A pen line with a thin light edge, so it reads on any background.
+    static func stroke(_ c: inout GraphicsContext, _ ink: BuddyModel.Ink, origin: CGPoint, upTo u: Double) {
+        guard u > 0, ink.stroke.count > 1 else { return }
+        var p = Path()
+        p.addLines(ink.stroke.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) })
+        let part = p.trimmedPath(from: 0, to: u)
+        c.stroke(part, with: .color(.white.opacity(0.75)), style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        c.stroke(part, with: .color(ink.color), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+    }
+
+    /// A paper note at the right edge. Returns its height.
+    static func sticky(_ c: inout GraphicsContext, _ text: String, top: CGFloat, size: CGSize, grown: Double) -> CGFloat {
+        let t = c.resolve(Text(text).font(.system(size: 14, weight: .medium, design: .rounded)).foregroundColor(.black.opacity(0.82)))
+        let m = t.measure(in: CGSize(width: 208, height: 260))
+        let box = CGRect(x: size.width - 248 + 18 * (1 - grown), y: top, width: 232, height: m.height + 24)
+        var shadow = c
+        shadow.addFilter(.shadow(color: .black.opacity(0.28), radius: 9, y: 4))
+        shadow.fill(Path(roundedRect: box, cornerRadius: 5), with: .color(Color(red: 1, green: 0.92, blue: 0.53)))
+        c.draw(t, in: box.insetBy(dx: 12, dy: 12))
+        return box.height
     }
 
     static func arrow(_ c: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {

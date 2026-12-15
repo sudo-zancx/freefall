@@ -34,10 +34,11 @@ from typing import Any, Union
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 
 INK_VERBS = {"circle", "arrow", "highlight", "clear"}
+MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink",
-} | INK_VERBS
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide",
+} | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
     "rightclick": "click", "right_click": "click", "mouse_move": "move", "hover": "move",
@@ -48,7 +49,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "glide", "open"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
 # (el_point) and ink only draw on the client's overlay.
@@ -61,7 +62,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
+STRING_VERBS = {"type", "say", "done", "note", "think", "point", "open"}
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
@@ -259,6 +260,12 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     if not isinstance(el, dict):
         return bad(f"no element #{n} in the table")
     if kind not in {"el_focus", "el_point"} and el.get("enabled") is False:
+        if getattr(elements, "late", False) and element_name(el):
+            # The step before it may be what enables it: looked up again when its turn comes.
+            args = {"el": 0, "element": {**el, "number": n if el.get("page") else 0}, "table": None}
+            if kind == "el_type":
+                args["text"] = text
+            return Command(kind, args, f"{'type' if kind == 'el_type' else 'press'} {quote(element_name(el)[:60])}", index, source=raw)
         return bad(f"element #{n} is disabled")
     args: dict[str, Any] = {"el": n, "element": el, "table": getattr(elements, "table", None)}
     if kind == "el_point":
@@ -281,6 +288,7 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     by its name. None when the line is not of this form."""
     if elements is None:
         return None
+    rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
     if verb == "type":
         m = _NAMED_TYPE.match(rest)
         if not m:
@@ -392,6 +400,14 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return None if m.group(1)[0].isupper() else bad("ink needs circle, arrow, highlight or clear")
         verb, rest = sub.group(1).lower(), sub.group(2).strip()
 
+    if verb in MARK_VERBS and (rest.startswith('"') or verb in {"underline", "sticky"}):
+        words = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
+        if not words or not words[0].strip():
+            return bad(f'{verb} needs a quoted text: {verb} "what it says on screen"')
+        if verb == "sticky":
+            return Command("sticky", {"text": _unquote('"' + words[0] + '"')[:240]}, raw, index)
+        return Command("mark", {"kind": verb, "find": _unquote('"' + words[0] + '"')[:200], "label": _unquote('"' + words[1] + '"')[:90] if len(words) > 1 else ""}, raw, index)
+
     if verb in {"press", "click", "type", "focus"} and '"' in rest:
         named = _named_line(verb, rest, raw, index, elements)
         if named is not None:
@@ -473,6 +489,11 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("drag point outside screenshot")
         return Command("drag", {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}, raw, index)
 
+    if verb == "scroll" and (m := re.fullmatch(r'(down|up|left|right|to)\b\s*(\d{1,5})?\s*(?:in\s+|over\s+)?("(?:.+)")?', rest.strip(), re.I)):
+        way, find = m.group(1).lower(), (m.group(3) or "").strip('"')
+        if way == "to" and not find:
+            return bad('scroll to needs a text: scroll to "Tech Specs"')
+        return Command("glide", {"way": way, "px": int(m.group(2) or 0), "find": find}, raw, index)
     if verb == "scroll":
         v = _nums(tokens, 4)
         if v is None:

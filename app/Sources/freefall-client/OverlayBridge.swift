@@ -8,17 +8,44 @@ import SwiftUI
 ///
 ///   {"label": "Working", "detail": "Pressing Equals"}   {"fly": [x, y]}
 ///   {"confirm": "id", "summary": "Press Send?", "seconds": 30}
+///   {"mark": "circle", "rect": [x, y, w, h], "text": "note"}   {"sticky": "text"}   {"clear": true}
 ///   {"say": "text"}   {"error": "text"}   {"done": true}
 ///
 /// Points are Quartz global points. Writes `stop` on stdout when the user
 /// presses Stop and `answer ID yes|no` to a confirmation.
 /// With --hotkey, Control-Option-Space, Control-Shift-Space (keyboards whose
 /// Alt is not Option) or the menu bar icon opens a text field and what the user
-/// enters comes out as `task ["text"]`. Leaves shortly after stdin closes. Posts no input.
+/// enters comes out as `task ["text"]`. The microphone button starts a call:
+/// `call on|off`, and what is said as `said ["text"]` (FREEFALL_CALL_FILE: from an audio file, for tests). Leaves shortly after stdin closes. Posts no input.
 enum OverlayBridge {
     static var keep: OverlayController?
     static var hotkeys: [Hotkey] = []
     static var menuBar: MenuBarIcon?
+    static var voice: AnyObject?
+
+    static func emit(_ word: String, _ text: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: [text]) else { return }
+        FileHandle.standardOutput.write(Data("\(word) ".utf8) + d + Data("\n".utf8))
+    }
+
+    @MainActor static func setCall(_ on: Bool, model m: BuddyModel, file: URL?) {
+        guard #available(macOS 26.0, *) else {
+            if on { m.call(false); m.showError("Calls need macOS 26") }
+            return
+        }
+        if !on { (voice as? VoiceCall)?.stop(); voice = nil; return }
+        let v = VoiceCall()
+        v.onHeard = { m.transcript($0) }
+        v.onSaid = { emit("said", $0) }
+        v.onLevel = { m.setMicLevel($0) }
+        v.onEnd = { why in
+            FileHandle.standardOutput.write(Data("call off\n".utf8))
+            if let why { voice = nil; m.call(false); m.showError("No call"); m.say(why) }
+        }
+        voice = v
+        FileHandle.standardOutput.write(Data("call on\n".utf8))
+        v.start(file: file)
+    }
 
     static func run(_ args: Args) {
         let app = NSApplication.shared
@@ -35,15 +62,16 @@ enum OverlayBridge {
         keep = overlay
         if args.flags.contains("hotkey") {
             overlay.model.onSubmit = { text in
-                guard let d = try? JSONSerialization.data(withJSONObject: [text]) else { return }
-                FileHandle.standardOutput.write(Data("task ".utf8) + d + Data("\n".utf8))
+                emit("task", text)
             }
+            let file = ProcessInfo.processInfo.environment["FREEFALL_CALL_FILE"].map { URL(fileURLWithPath: $0) }
+            overlay.model.onCall = { on in DispatchQueue.main.async { MainActor.assumeIsolated { setCall(on, model: overlay.model, file: file) } } }
             let m = overlay.model
             let toggle = { m.compose(!m.composing) }
             hotkeys = [controlKey | optionKey, controlKey | shiftKey].map {
                 Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32($0), down: toggle, up: {})
             }
-            menuBar = MenuBarIcon(onClick: toggle)
+            menuBar = MenuBarIcon(onClick: toggle, inCall: { m.inCall }, onCall: { m.call(!m.inCall) })
         }
         Thread.detachNewThread {
             while let line = readLine() {
@@ -61,14 +89,23 @@ enum OverlayBridge {
 
     static func apply(_ d: [String: Any], to m: BuddyModel) {
         if d["compose"] as? Bool == true { m.compose(true) }
+        if let on = d["call"] as? Bool { m.call(on) }
         if let label = d["label"] as? String { m.setLabel(label, detail: d["detail"] as? String) }
-        if let p = d["fly"] as? [Double], p.count == 2 { m.fly(to: CGPoint(x: p[0], y: p[1])) }
+        if let p = d["fly"] as? [Double], p.count == 2 {
+            let to = CGPoint(x: p[0], y: p[1])
+            if let s = d["seconds"] as? Double { m.reach(to: to, seconds: s, click: d["click"] as? Bool ?? true) } else { m.fly(to: to) }
+        }
+        if let kind = d["mark"] as? String, let r = d["rect"] as? [Double], r.count == 4 {
+            m.mark(kind, around: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), note: d["text"] as? String ?? "")
+        }
+        if let text = d["sticky"] as? String { m.sticky(text) }
+        if d["clear"] as? Bool == true { m.clearInk() }
         if let id = d["confirm"] as? String {
             m.requestConfirm(id: id, summary: d["summary"] as? String ?? "Go on?", countdown: d["seconds"] as? Double ?? 30)
         }
         if let text = d["say"] as? String { m.say(text) }
         if let text = d["error"] as? String { m.showError(text) }
-        if d["done"] as? Bool == true { m.set(state: .done) }
+        if d["done"] as? Bool == true { m.set(state: .done); m.retireInk() }
     }
 }
 
@@ -77,9 +114,13 @@ enum OverlayBridge {
 final class MenuBarIcon: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let onClick: () -> Void
+    private let inCall: () -> Bool
+    private let onCall: () -> Void
 
-    init(onClick: @escaping () -> Void) {
+    init(onClick: @escaping () -> Void, inCall: @escaping () -> Bool, onCall: @escaping () -> Void) {
         self.onClick = onClick
+        self.inCall = inCall
+        self.onCall = onCall
         super.init()
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
             guard let c = NSGraphicsContext.current?.cgContext else { return false }
@@ -100,6 +141,8 @@ final class MenuBarIcon: NSObject {
     @objc private func clicked() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            menu.addItem(withTitle: inCall() ? "Hang Up" : "Start a Call", action: #selector(call), keyEquivalent: "").target = self
+            menu.addItem(.separator())
             menu.addItem(withTitle: "Quit Freefall", action: #selector(quit), keyEquivalent: "").target = self
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: (item.button?.bounds.height ?? 22) + 4), in: item.button)
         } else {
@@ -107,5 +150,6 @@ final class MenuBarIcon: NSObject {
         }
     }
 
+    @objc private func call() { DispatchQueue.main.async(execute: onCall) }
     @objc private func quit() { exit(0) }
 }

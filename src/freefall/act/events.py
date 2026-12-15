@@ -36,6 +36,8 @@ class OSEvent:
             return f"{self.kind}({self.key}=0x{self.keycode:02x}){fl}"
         if self.kind == "scroll":
             return f"scroll({self.x:.1f},{self.y:.1f} dx={self.dx} dy={self.dy})"
+        if self.kind == "scroll_px":
+            return f"scroll({self.x:.0f},{self.y:.0f} dx={self.dx} dy={self.dy} px)"
         if self.kind == "unicode":
             t = self.text or ""
             return f"unicode({t[:40]!r}{'...' if len(t) > 40 else ''})"

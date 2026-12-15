@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import random
 import time
 from pathlib import Path
 from copy import deepcopy
@@ -24,6 +26,7 @@ class ExecResult:
     posted_t: float | None = None  # session time the last OS event was posted
     injected: bool = False
     error: str | None = None
+    note: str = ""  # something worth knowing about a step that ran
 
 
 def open_locally(target: str) -> str | None:
@@ -70,11 +73,21 @@ def put_pointer(point) -> None:
 GO_MENU = {"Desktop", "Documents", "Downloads", "Applications"}
 
 
+def _plain(task: str) -> str:
+    """The request without the way people open one: "hey, can you open ..."."""
+    import re
+
+    return re.sub(r"^\s*(?:(?:hey|hi|hello|yo|ok(?:ay)?|so|right|now|and|then|please|pls|just|freefall|mate|bro|"
+                  r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+and)\b[\s,!.]*)+", "", task, flags=re.I)
+
+
 def named_app(task: str) -> str | None:
     """The installed app or home folder a task starts in ("Open Calculator and ...", "In
     Dictionary, look up ..."), or None. Only a name the user wrote, in a
     phrase that puts the work there."""
     import re
+
+    task = _plain(task)
 
     folder = re.match(r"\s*(?:please\s+)?(?:open|show|go to)\s+(?:up\s+)?(?:the\s+|my\s+)?(\w+)\s+folder\b", task, re.I)
     if folder:
@@ -90,7 +103,7 @@ def named_app(task: str) -> str | None:
             continue
     best = None
     for name in names:
-        m = re.match(rf"\s*(?:please\s+)?(?:open|launch|start|go to|switch to|in|using|with)\s+(?:the\s+|up\s+)?{re.escape(name)}\b", task, re.I)
+        m = re.match(rf"\s*(?:please\s+)?(?:open|launch|start|go to|switch to|in|on|using|with)\s+(?:the\s+|up\s+)?{re.escape(name)}\b", task, re.I)
         if m and (best is None or len(name) > len(best)):
             best = name
     return best
@@ -111,7 +124,7 @@ def reflex(task: str) -> list[str] | None:
     if start is None:
         return None
     bare = start.removeprefix("~/")
-    text = task.strip().rstrip(".!").strip()
+    text = _plain(task).strip().rstrip(".!").strip()
     m = re.match(rf"(?:please\s+)?(?:(?:open|launch|start|show|go to|switch to|bring up)(?:\s+up)?|in)\s+(?:the\s+|my\s+)?{re.escape(bare)}"
                  r"(?:\s+(?:app|folder))?(?:\s+in\s+(?:the\s+)?finder)?", text, re.I)
     if not m:
@@ -137,12 +150,16 @@ class Executor:
         # A run with no app client (the command line) does these itself:
         self.local_elements = None  # ax_table.LocalElements: `press #N` acts on the control itself
         self.system_prompt = None  # focus.system_prompt: no input while a macOS prompt is up
+        self._shortcut_t = 0.0  # when the last key combination was pressed
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
+        self._hand = (0.0, 0.0, 0.0)  # where Freefall's pointer went last (global points), and when it got there
         self.overlay = None  # overlay.Overlay: shows each action where it happens
         self.local_open = False  # `open "App"` launches or activates the app
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
+        if cmd.verb in {"mark", "sticky", "clear"}:
+            return await self._mark(cmd, res)
         if self.live and self.system_prompt is not None and cmd.verb in INPUT_VERBS - {"wait", "release"}:
             # Mouse and key events go to whatever is in front, so a prompt could take them.
             if await asyncio.to_thread(self.system_prompt):
@@ -172,7 +189,7 @@ class Executor:
                     res.error = await asyncio.to_thread(self.local_elements.menu, element_name(el))
                     res.injected = res.error is None
                     return res
-                found = await self.local_elements.resolve(element_name(el), cmd.verb)
+                found = await self.local_elements.resolve(element_name(el), cmd.verb, number=el.get("number", 0))
                 if isinstance(found, str):
                     res.error = found
                     return res
@@ -184,7 +201,11 @@ class Executor:
                 await asyncio.sleep(behind)
             why: str | None = "unsupported"
             if self.live and not self.killswitch.stopped:
-                self._show(x, y, frame)
+                at = await self._bring(n) if el.get("off") else None
+                if at is not None:
+                    await self._reach(*at)
+                else:
+                    await self._show(x, y, frame)
                 why = await asyncio.to_thread(self.local_elements.act, n, cmd.verb)
                 if why and why != "unsupported":
                     res.error = why
@@ -233,11 +254,21 @@ class Executor:
                     res.error = await self.local_elements.app_in_front(name)
             res.injected = res.error is None
             return res
+        if cmd.verb == "glide":
+            return await self._glide(cmd, frame, res)
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res
         if self.live and cmd.verb in {"click", "double", "drag", "move", "scroll"} and "x" in cmd.args:
-            self._show(cmd.args["x"], cmd.args["y"], frame)
+            await self._show(cmd.args["x"], cmd.args["y"], frame)
+        if cmd.verb == "type" and self.live and self.local_elements is not None and time.monotonic() - self._shortcut_t < 1.0:
+            # A shortcut just opened a tab, a window or a field: type once it takes typing.
+            end = time.monotonic() + 0.8
+            await asyncio.sleep(0.08)
+            while time.monotonic() < end and not await asyncio.to_thread(self.local_elements.takes_typing):
+                await asyncio.sleep(0.03)
+        if cmd.verb == "press" and len(cmd.args.get("keys") or []) > 1:
+            self._shortcut_t = time.monotonic()
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
@@ -264,9 +295,136 @@ class Executor:
         res.injected = self.live and res.error is None
         return res
 
-    def _show(self, x: float, y: float, frame: Frame | None) -> None:
-        if self.overlay is not None and frame is not None:
-            self.overlay.fly(*Mapping.for_frame(frame).to_global(x, y))
+    async def _show(self, x: float, y: float, frame: Frame | None) -> None:
+        """Move Freefall's pointer there the way a hand would: longer ways take
+        longer, and the press comes as it lands. Presses in a quick run (digits
+        on a keypad) do not wait for it."""
+        if self.overlay is None or frame is None or not self.overlay.running:
+            return
+        gx, gy = Mapping.for_frame(frame).to_global(x, y)
+        await self._reach(gx, gy)
+
+    async def _bring(self, n: int) -> tuple[float, float] | None:
+        """Scroll a control into view like `scroll to`, and say where it is now."""
+        try:
+            (x, y, w, h), goal, again, progress, bar = await asyncio.to_thread(self.local_elements.scroller, "", None, n)
+            if goal is None:
+                return None
+            if bar:
+                await self._roll(ExecResult(None), x + w / 2, y + h / 2, 0, goal[1] + min(goal[3], h) / 2 - (y + h * 0.42), bar, progress)
+                goal = await asyncio.to_thread(again) or goal
+            px, py = goal[0] + min(goal[2] / 2, 160), goal[1] + goal[3] / 2
+            return (px, py) if x <= px <= x + w and y <= py <= y + h else None
+        except Exception:
+            return None
+
+    async def _glide(self, cmd: Command, frame: Frame | None, res: ExecResult) -> ExecResult:
+        """`scroll down`, `scroll right "Gallery"`, `scroll to "Tech Specs"`:
+        the pointer goes over what is to move, then it moves smoothly."""
+        a, res.posted_t = cmd.args, self.clock.now()
+        if not self.live:
+            return res
+        if self.local_elements is None:
+            res.error = "scroll by name needs the app's accessibility tree"
+            return res
+        find = a["find"]
+        try:
+            pane, goal, again, progress, bar = await asyncio.to_thread(self.local_elements.scroller, find, self._hand[:2])
+        except Exception:
+            pane = goal = None
+        if pane is None:
+            res.error = "nothing to scroll in the front window"
+            return res
+        if find and goal is None:
+            res.error = f'"{find}" is not in this window; use words exactly as the page has them'
+            return res
+        x, y, w, h = pane
+        px, py = self._hand[:2]
+        if a["way"] != "to" and goal and x <= goal[0] + goal[2] / 2 <= x + w and y <= goal[1] + goal[3] / 2 <= y + h:
+            px, py = goal[0] + goal[2] / 2, goal[1] + goal[3] / 2  # over the thing itself: a gallery, a list
+        elif not (x + 8 < px < x + w - 24 and y + 60 < py < y + h - 24):
+            px, py = x + w * random.uniform(0.55, 0.7), y + h * random.uniform(0.45, 0.6)
+        await self._reach(px, py, click=False)
+        before = await asyncio.to_thread(progress)
+        if a["way"] == "to":
+            for _ in range(3):  # pages load and move while they are scrolled
+                off = goal[1] + min(goal[3], h) / 2 - (y + h * 0.38)
+                if abs(off) < h * 0.12 or res.error:
+                    break
+                await self._roll(res, px, py, 0, off, bar, progress)
+                await asyncio.sleep(0.08)
+                was, goal = goal, await asyncio.to_thread(again) or goal
+                if abs(was[1] - goal[1]) < 2:
+                    break  # the end of the page
+        else:
+            sign = 1 if a["way"] in ("down", "right") else -1
+            side = a["way"] in ("left", "right")
+            far = sign * (a["px"] or (w if side else h) * 0.8)
+            await self._roll(res, px, py, far if side else 0, 0 if side else far, bar, progress)
+            await asyncio.sleep(0.05)
+        now = await asyncio.to_thread(progress)
+        if now is not None and a["way"] not in ("left", "right"):
+            res.note = f"{cmd.as_written}: now {now:.0%} down" + (", it did not move" if before is not None and abs(now - before) < 0.001 else "")
+        res.posted_t, res.injected = self.clock.now(), res.error is None
+        return res
+
+    async def _roll(self, res: ExecResult, x: float, y: float, dx: float, dy: float, bar=None, progress=None) -> None:
+        """One flick: quick off, slow to rest."""
+        far = max(abs(dx), abs(dy))
+        seconds = min(0.85, 0.22 + far / 4200)
+        at = await asyncio.to_thread(progress) if bar and dy else None
+        home = pointer_position() if at is None and self.overlay is not None and self.overlay.running else None
+        start, sent_x, sent_y, u = time.monotonic(), 0, 0, 0.0
+        while u < 1:
+            await asyncio.sleep(1 / 120)
+            if self.killswitch.stopped:
+                res.error = "stopped by kill switch"
+                return
+            u = min(1.0, (time.monotonic() - start) / seconds)
+            e = u * u * (3 - 2 * u) if u < 0.2 else 1 - (1 - u) ** 3 * (1 - 0.104) / 0.512
+            tx, ty = round(dx * e), round(dy * e)
+            if at is not None:
+                await asyncio.to_thread(bar[0], at + dy * e / bar[1])
+            elif (tx, ty) != (sent_x, sent_y):
+                self.backend.post(OSEvent("scroll_px", x, y, dx=sent_x - tx, dy=sent_y - ty, flags=self.held.flags))
+                sent_x, sent_y = tx, ty
+        if home is not None:
+            put_pointer(home)
+
+    async def _reach(self, gx: float, gy: float, click: bool = True) -> None:
+        if self.overlay is None or not self.overlay.running:
+            return
+        now, (px, py, t) = time.monotonic(), self._hand
+        away = ((gx - px) ** 2 + (gy - py) ** 2) ** 0.5
+        if not click and away < 6:
+            return
+        quick = click and now - t < 0.35
+        seconds = 0.09 if quick else min(0.42, 0.14 + 0.055 * math.log2(1 + away / 40))
+        self._hand = (gx, gy, now + (0 if quick else seconds))
+        self.overlay.fly(gx, gy, seconds, click=click)
+        if not quick:
+            await asyncio.sleep(seconds * 0.85)
+
+    async def _mark(self, cmd: Command, res: ExecResult) -> ExecResult:
+        """Drawing on the screen. It touches no app, so nothing can go wrong by it."""
+        if not self.live or self.overlay is None or not self.overlay.running:
+            return res
+        if cmd.verb == "sticky":
+            self.overlay.sticky(cmd.args["text"])
+        elif cmd.verb == "clear":
+            self.overlay.clear()
+        else:
+            rect = await asyncio.to_thread(self.local_elements.locate, cmd.args["find"]) if self.local_elements else None
+            if rect is None and self.local_elements:  # further up or down: go there first
+                await self._glide(Command("glide", {"way": "to", "px": 0, "find": cmd.args["find"]}, cmd.raw, cmd.index), None, ExecResult(cmd))
+                rect = await asyncio.to_thread(self.local_elements.locate, cmd.args["find"])
+            if rect is None:
+                res.error = "that text is not on screen; use a shorter piece of it, exactly as shown"
+                return res
+            self.overlay.mark(cmd.args["kind"], rect, cmd.args["label"])
+            self._hand = (rect[0] + rect[2], rect[1] + rect[3], time.monotonic())
+            await asyncio.sleep(0.55)  # let the line be drawn before the next thing happens
+        return res
 
     async def _post_events(self, res: ExecResult) -> None:
         prev: OSEvent | None = None

@@ -10,7 +10,7 @@ struct StatusPanel: View {
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 20 : 19, style: .continuous) }
     private var expanded: Bool { model.composing || model.confirm != nil || model.bubble != nil }
-    private var shown: Bool { model.state != .idle || expanded }
+    private var shown: Bool { model.state != .idle || expanded || model.inCall }
 
     var body: some View {
         Group {
@@ -23,7 +23,7 @@ struct StatusPanel: View {
                         Text(b.text)
                             .font(.body)
                             .foregroundStyle(b.style == .transcript ? .secondary : .primary)
-                            .lineLimit(5)
+                            .lineLimit(16)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 12)
@@ -51,8 +51,10 @@ struct StatusPanel: View {
                 .onSubmit { model.submit() }
                 .onExitCommand { model.compose(false) }
                 .accessibilityLabel("Task for Freefall")
+            CallButton(model: model)
         }
-        .padding(.horizontal, 15)
+        .padding(.leading, 15)
+        .padding(.trailing, 10)
         .frame(height: 46)
         .onAppear { typing = true }
         .onDisappear { typing = false }
@@ -61,9 +63,9 @@ struct StatusPanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            StatusSymbol(state: model.state, micLevel: model.micLevel)
+            StatusSymbol(state: model.inCall && [.idle, .done].contains(model.state) ? .listening : model.state, micLevel: model.micLevel)
                 .frame(width: 18, height: 18)
-            Text(model.labelText.isEmpty ? "Freefall" : model.labelText)
+            Text(model.inCall && model.state == .idle ? "Listening" : model.labelText.isEmpty ? "Freefall" : model.labelText)
                 .font(.headline)
                 .lineLimit(1)
                 .contentTransition(.identity)
@@ -80,6 +82,7 @@ struct StatusPanel: View {
                 .help("Stop (press Esc twice)")
                 .accessibilityLabel("Stop task")
             }
+            if model.inCall { CallButton(model: model) }
         }
         .padding(.leading, 13)
         .padding(.trailing, 9)
@@ -110,6 +113,24 @@ struct StatusPanel: View {
         .onHover { model.hoverConfirm($0) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Freefall asks to \(c.summary.lowercased())")
+    }
+}
+
+/// Starts a call (talk, he listens) and hangs up.
+struct CallButton: View {
+    @ObservedObject var model: BuddyModel
+    var body: some View {
+        Button { model.call(!model.inCall) } label: {
+            Image(systemName: model.inCall ? "phone.down.fill" : "mic.fill")
+                .font(.system(size: model.inCall ? 10 : 13, weight: .semibold))
+                .foregroundStyle(model.inCall ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .frame(width: model.inCall ? 22 : 28, height: model.inCall ? 22 : 28)
+                .background(model.inCall ? AnyShapeStyle(.red) : AnyShapeStyle(.quaternary), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(model.inCall ? "Hang up" : "Talk instead")
+        .accessibilityLabel(model.inCall ? "Hang up" : "Start a call")
     }
 }
 

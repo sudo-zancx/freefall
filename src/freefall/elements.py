@@ -58,6 +58,8 @@ class ElementTable:
     # A name that is not in this table may still be looked up when the step
     # runs (a window an earlier line of the same reply opens).
     late: bool = False
+    doc: list[str] = field(default_factory=list)  # the web page, line by line, with its controls
+    page: str = ""  # all the text of the web page in the window
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -75,8 +77,19 @@ class ElementTable:
         want = " ".join(name.split()).casefold()
         hits = [n for n, el in self.elements.items()
                 if el.get("role") != "AXStaticText" and " ".join(element_name(el).split()).casefold() == want]
+        if not hits and len(want) >= 4:
+            # On a web page names run on into descriptions ("M5 Max chip Our most
+            # powerful ..."): the beginning is enough where only one fits.
+            hits = [n for n, el in self.elements.items() if el.get("page") and " ".join(element_name(el).split()).casefold().startswith(want)]
+            first = [n for n in hits if self.elements[n].get("role") in ("AXRadioButton", "AXCheckBox")]
+            hits = first if len(first) == 1 else hits
         fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]
         return fit or hits
+
+    def near(self, name: str) -> list[str]:
+        """Controls whose name shares a word with `name`."""
+        want = {w for w in name.casefold().split() if len(w) > 2}
+        return [element_name(el)[:60] for el in self.elements.values() if want & set(element_name(el).casefold().split())][:8]
 
     def named_lines(self, space: str = "pixels") -> list[str]:
         """`button "Equals"`: elements by the name the model uses for them.
@@ -84,6 +97,8 @@ class ElementTable:
         (Ids next to names like "1" and "2" get mixed up.)"""
         out = []
         for n, el in self.elements.items():
+            if el.get("page"):
+                continue  # in the page's own document
             name, role = element_name(el), element_role(el)
             if el.get("role") == "AXStaticText":
                 out.append(f"shows {quote(str(el.get('value') or name)[:PROMPT_VALUE_CHARS])}")
@@ -102,7 +117,7 @@ class ElementTable:
             if el.get("enabled") is False:
                 line += " (disabled)"
             if el.get("off"):
-                line = line.split(" @")[0] + " (scrolled out of view; press works)"
+                line = line.split(" @")[0] + " (below; press works)"
             out.append(line)
         return out
 

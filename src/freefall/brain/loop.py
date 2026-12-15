@@ -21,6 +21,7 @@ from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from ..capture.clip import sample_window
 from ..commands import (
+    MARK_VERBS,
     GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name, element_role,
     parse_line, quote,
 )
@@ -38,6 +39,10 @@ DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
 MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop writes hundreds
+
+from ..act.webpage import changes, open_choices  # noqa: E402
+
+PAGE_CHARS = 24000  # of a web page's text per turn, about a second to read; scrolling down brings the next part
 
 
 @dataclass
@@ -206,7 +211,16 @@ class Brain:
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.overlay = None  # overlay.Overlay for a run without the app
         self._number_hold = False
+        self.before: list[str] = []  # earlier requests in this sitting and what came of them
+        self._spoke = False  # the user said something during this task that no turn has seen
+        self._hears = 0  # how much of the transcript the model has been told
+        self._look = True  # this turn came with a picture
+        self._wants_look = False  # it asked for one and did nothing else
+        self._hard = 0  # turns in a row in which something did not work
+        self.guard = None  # safety.guard.SafetyGuard: told what is in front
         self._shown: str | None = None  # the window's controls and texts this turn, when no picture went with them
+        self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
+        self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._repeats = 0  # identical replies in a row after the first
         self._refusals = 0  # steps the user did not allow
         self._told = 0  # how many of `confirmed` the model has been told about
@@ -235,6 +249,13 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    def hear(self, text: str) -> None:
+        """The user speaks while the task runs (a call): the turn under way
+        stops at once and the next one knows."""
+        self.transcript.append(text)
+        self._spoke = True
+        self.interrupt("user spoke")
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -373,7 +394,7 @@ class Brain:
         if cmd.verb == "inspect":
             self._inspected = True
         cmd = self._snap(cmd)
-        if cmd.verb == "wait" and self.cfg.text_turns and cmd.args.get("ms", 0) <= 2000:
+        if cmd.verb == "wait" and self.cfg.text_turns and cmd.args.get("ms", 0) <= 5000:
             # A guess at how long the app needs. The loop watches the screen for that itself.
             cmd = replace(cmd, args={**cmd.args, "ms": min(100, cmd.args.get("ms", 0))})
         if cmd.verb == "point":
@@ -391,6 +412,7 @@ class Brain:
             if self.overlay:
                 self.overlay.say(cmd.args["text"])
         elif cmd.verb == "inspect" and self.cfg.text_turns and cmd.args.get("w", 0) * cmd.args.get("h", 0) >= 0.8 * frame.width * frame.height:
+            self._wants_look = len(self._turn_verbs) == 1
             self._seen_view = None  # all of the view: the next turn's own picture is that
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
@@ -406,7 +428,7 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the view now: "
                     "if every step of the task took effect, write done; otherwise do what is missing."
                 )
-            elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold:
+            elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold and not self._pages[0]:
                 self._number_hold = True  # ask once: the figure may come from an earlier window
                 self.print(f"  done held: {', '.join(wrong)} is not on screen")
                 self.feedback.append(
@@ -430,6 +452,9 @@ class Brain:
             self._batch_failed = self.cfg.text_turns
             if "not confirmed" in verdict.reason:
                 self._refusals += 1
+                self.feedback.append(
+                    f"The safety check blocked {cmd.as_written}: it is not yours to do. Do not try it another way. Go on without "
+                    "it, or finish with done and tell the user which step is left for them.")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
@@ -439,7 +464,7 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
-            self._acted_unseen = True
+            self._acted_unseen = self._acted_unseen or cmd.verb != "glide"
         # The gate reads these lines as context, so no words of an error go in: one
         # that lists a "Delete" button or says "password" makes every later step look risky.
         status = "ok" if res.error is None else "failed" if self.cfg.text_turns else f"error: {res.error}"
@@ -451,10 +476,13 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
+        if res.note:
+            self.feedback.append(res.note)
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
-            self._batch_failed = self.cfg.text_turns
+            if cmd.verb not in MARK_VERBS | {"mark", "sticky", "clear", "glide"}:  # a drawing or a look holds nothing up
+                self._batch_failed = self.cfg.text_turns
         self._finish_timing(timing)
 
     async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
@@ -597,7 +625,7 @@ class Brain:
             return {"el_press": f"Pressing {name}", "el_focus": f"Selecting {name}", "el_type": f"Typing in {name}"}[cmd.verb]
         if cmd.verb == "open":
             return f"Opening {a['text']}"
-        return {"type": "Typing", "press": f"Pressing {a.get('keys') or a.get('key') or 'a key'}", "scroll": "Scrolling",
+        return {"type": "Typing", "press": f"Pressing {a.get('keys') or a.get('key') or 'a key'}", "scroll": "Scrolling", "glide": "Scrolling",
                 "drag": "Dragging", "hold": "Holding a key"}.get(cmd.verb, "Clicking")
 
     def _long_context(self, frame: Frame, turn: int, table, look: bool, cursor_px) -> str:
@@ -636,6 +664,70 @@ class Brain:
                         "If the texts shown already prove the whole task done, write only done with the result they show.")
         return context
 
+    def _notes(self) -> list[str]:
+        a = self.tasks.active()
+        return self.tasks.notes(a.id if a else None)
+
+    def _new_words(self) -> list[str]:
+        new, self._hears = self.transcript[self._hears:], len(self.transcript)
+        return new
+
+    def _blind(self, cmd: Command) -> str | None:
+        """Why a click by coordinates must not run. Clicking about on a page in
+        the hope of hitting something can press anything."""
+        if cmd.verb not in {"click", "double", "drag"} or not self.cfg.text_turns or self.elements is None:
+            return None
+        if not self._look:
+            return "you have no picture this turn, so you cannot know what is there: press a name from the list, or inspect first"
+        return None
+
+    def _recap(self) -> list[str] | None:
+        """What to carry over when the conversation starts over: without it a
+        long task forgets what it has read and done."""
+        turns, most = getattr(self.provider, "_turns", None), 2 * getattr(self.provider, "video_history", 0)
+        if turns is None or not most or len(turns) < most:
+            return None
+        self._listed, self._pages = None, ([], 0)
+        done = [step.removesuffix(" (ok)") for step in self.confirmed[-25:]]
+        return self._notes()[-30:] + ["steps so far: " + "; ".join(done)]
+
+    def _page_part(self, table) -> str:
+        """The web page as a document: whole when it is new, then only what
+        changed. The model's conversation still has the rest."""
+        doc = getattr(table, "doc", None) or []
+        before, at = self._pages
+        if not doc:
+            return ""
+        new = changes(before, doc) if before else None
+        if new is None:
+            at = 0
+        self._pages = (doc, at)
+        out = []
+        if new:
+            out.append("Changed on the page:\n" + "\n".join(new)[:PAGE_CHARS])
+        elif new is not None:
+            out.append("(the page is as you last read it)")
+            went = [s.split('"')[1] for s in self.confirmed[self._told:] if s.startswith('scroll to "') and s.endswith("(ok)")]
+            at_line = next((i for i, x in enumerate(doc) if went and went[-1].casefold() in x.casefold()), None)
+            if at_line is not None:  # went there to look: what is there now
+                end = next((i for i in range(at_line + 1, len(doc)) if doc[i].startswith("## ")), len(doc))
+                out.append("There:\n" + "\n".join(doc[at_line:min(end, at_line + 40)]))
+        if at < len(doc):  # a very long page comes in parts, its headings at once
+            size, end = 0, at
+            while end < len(doc) and size < PAGE_CHARS:
+                size += len(doc[end]) + 1
+                end += 1
+            if new is None or any(s.startswith("scroll down") for s in self.confirmed[self._told:]):
+                out.append(("The whole page, top to bottom:\n" if not at and end == len(doc) else "The page:\n" if not at else "The page goes on:\n") + "\n".join(doc[at:end]))
+                self._pages = (doc, end)
+                if end < len(doc):
+                    heads = [x for x in doc[end:] if x.startswith("## ")][:60]
+                    out.append("(more follows; scroll down brings it)" + ("\nFurther down:\n" + "\n".join(heads) if heads else ""))
+        waiting = open_choices(doc)
+        if waiting:
+            out.append("The greyed-out options unlock once one of these is picked: " + waiting[0])
+        return "\n".join(out)
+
     def _element_lines(self, table, look: bool) -> list[str] | None:
         """The element list for this turn. On a turn without a picture the
         model still has the last list in its conversation, so when the same
@@ -645,7 +737,7 @@ class Brain:
             return None
         lines, before = (table.named_lines if self.cfg.text_turns else table.lines)(self.space), self._listed
         self._listed = lines
-        controls = sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText")
+        controls = sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and not el.get("page"))
         if look or before is None or len(before) < controls:
             return lines
         kept = [i for i in range(controls) if lines[i] == before[i]]
@@ -668,11 +760,13 @@ class Brain:
             # A new window goes without a picture when its list is rich enough
             # to work from: a clip costs a local server 1 to 5 s. Web pages and
             # thin lists get the picture, and the model can ask for one.
-            if table is None or getattr(table, "web", False):
+            if table is None:
                 return False
+            if len(table.page) > 400 and not self._wants_look:
+                return True  # a web page is its text; the model can ask for the picture
             if sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el)) < 8:
                 return False
-        if table is None or table.truncated:
+        if table is None or table.truncated and not table.page:
             return False
         if len(self.provider._turns) >= 2 * getattr(self.provider, "video_history", 0):
             return False  # the conversation starts over with this turn
@@ -682,6 +776,8 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         self._acted_unseen = False  # this turn reads the screen as it is now
+        if self.cfg.text_turns and hasattr(self.elements, "page_ready"):
+            await self.elements.page_ready()
         wanted = getattr(self.provider, "frames_wanted", 0)
         if wanted:
             # A provider that reads video gets what was on screen at evenly
@@ -697,6 +793,8 @@ class Brain:
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
         look = not self._skip_pixels(frame, table)
+        trouble = any(w in x for x in self.feedback for w in ("rejected", "failed", "Nothing changed", "same steps", "did not move", "blocked"))
+        self._wants_look = False
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -704,17 +802,21 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
-        self._shown = None if look or not table else table.state_text(limit=200)
+        self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n".join(self._notes())
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
+        self._look = look or not native
         if native:
             title = getattr(table, "title", "")
             context = native_context(
-                task=self.task, turn=turn, last_turn=turn >= self.cfg.max_turns,
+                task=self.task, turn=turn, last_turn=bool(self.cfg.max_turns) and turn >= self.cfg.max_turns,
+                notes=self._recap(), page=self._page_part(table),
                 window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
-                feedback=self.feedback, hints=self.hints, held=self.executor.held.describe(), transcript=self.transcript,
+                feedback=self.feedback, hints=self.before + self.hints, held=self.executor.held.describe(), transcript=self._new_words(),
             )
             self._told = len(self.confirmed)
+            if self.guard is not None:
+                self.guard.task, self.guard.window = self.task, f"{frame.meta.get('focus') or ''}, {title}"
         else:
             context = self._long_context(frame, turn, table, look, cursor_px)
         self.feedback = []
@@ -768,7 +870,12 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        think = native and hasattr(self.provider, "reasoning_effort") and (trouble or turn == 1 and (len(self.task.split()) > 12 or len(self.before) > 1 and "on a call" in self.before[-1]))
+        if native and hasattr(self.provider, "reasoning_effort"):
+            # A moment's thought where it pays: before a long request, and when something did not work.
+            self._effort = getattr(self, "_effort", self.provider.reasoning_effort)
+            self.provider.reasoning_effort = "low" if think else self._effort
+        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens + (1200 if think else 0))
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -791,6 +898,8 @@ class Brain:
                         # It went on working: the claim was wrong, and it knows.
                         done_taken_back.append(p.raw)
                     continue
+                if isinstance(p, Command) and (why := self._blind(p)):
+                    p = Rejected(raw=p.raw, reason=why, index=p.index)
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
@@ -819,6 +928,10 @@ class Brain:
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.as_written}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                if self.guard is not None and p.verb == "open":
+                    self.guard.window += f", then {p.args['text']}"  # later lines of this reply may act there
+                if self.guard is not None and p.verb in ("type", "el_type"):
+                    self.guard.typed = p.args["text"]
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
                 assessments.append(assessment)
                 queue.put_nowait((p, t, assessment))
@@ -880,24 +993,27 @@ class Brain:
             output_tokens=getattr(pt, "output_tokens", None),
         )
         reply = "\n".join(line.strip() for line in "".join(text_parts).splitlines() if line.strip())
-        if reply != self._last_reply:
-            self._repeats = 0
-        if self.cfg.text_turns and reply and reply == self._last_reply and not self.cfg.dry_run:
-            self._repeats += 1
+        view = (reply, getattr(self.table, "title", ""), tuple(self._listed or ()), hash("\n".join(self._pages[0])))
+        self._tried[view] = self._tried.get(view, 0) + 1
+        self._repeats = self._tried[view] - 1 if reply else 0
+        if self.cfg.text_turns and self._repeats and not self.cfg.dry_run:
             self.feedback.append(
-                "You wrote exactly the same reply as last turn, and it ran again. Read the current state: if the task "
-                "is complete write done now; if not, do something different."
+                "Those are the same steps as before, on the same screen, and it looks the same again."
             )
-        acts = [line for line in reply.splitlines() if line.split(" ", 1)[0] in MUTATING]
-        if self.cfg.text_turns and len(acts) == 1 and n_cmds == 1 and not acts[0].startswith("open") and not self.cfg.dry_run:
-            self.feedback.append("You wrote a single step. Write all the remaining steps you can do now, in one reply.")
         if done_taken_back and self._done_summary is not None:
             self.print("  done taken back: the reply went on with more steps")
             self._done_summary = None
             self.feedback.append("You wrote done and then more steps, so nothing after done ran. Write the missing steps now.")
         self._last_reply = reply
-        if n_cmds == 0:
-            self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
+        if n_cmds == 0 and not self.interrupted.is_set():
+            words = " ".join(parser.prose).strip() if native else ""
+            if words:  # said in plain words: the user gets to read it all the same
+                self.print(f'say: "{words[:300]}"')
+                if self.overlay:
+                    self.overlay.say(words[:400])
+                self.feedback.append("The user has read that. If it was your answer, write it as done \"...\"; otherwise go on with the steps.")
+            else:
+                self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
         # App-response watchers keep running into the next turn: they only
@@ -907,7 +1023,7 @@ class Brain:
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
-        return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+        return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task", "think"}
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
@@ -961,9 +1077,8 @@ class Brain:
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
             first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
             quiet = self.cfg.settle_quiet_s
-            if first is None and self.cfg.text_turns and self._acted_unseen:
-                self.feedback.append("Nothing changed on screen after your last steps. If they should have shown something, "
-                                     "they did not work: do it another way (a name from the list, a menu path).")
+            if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait"}:
+                self.feedback.append("Nothing changed on screen after your last steps.")
             if first is not None and quiet > 0:
                 deadline = self.clock.now() + 1.0
                 while self.clock.now() < deadline and not self.killswitch.stopped:
@@ -1106,23 +1221,25 @@ class Brain:
             await self.ground_target(task, first)
         result = RunResult("max_turns")
         turn = 0
-        while turn < self.cfg.max_turns:
+        while not self.cfg.max_turns or turn < self.cfg.max_turns:  # 0: no limit
             if self.killswitch.stopped:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            if self.cfg.max_seconds and self.clock.now() - start > self.cfg.max_seconds:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-                self.print("interrupted: waiting for the user to be idle for 1.5 s")
-                while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
-                    await asyncio.sleep(0.1)
+                if not self._spoke:
+                    self.print("interrupted: waiting for the user to be idle for 1.5 s")
+                    while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped and not self._spoke:
+                        await asyncio.sleep(0.1)
+                    self.feedback.append("The user used the mouse or keyboard; the screen may have changed.")
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+            self._spoke = False
             turn += 1
             early = None
             if (
@@ -1174,16 +1291,18 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
-            if self._repeats >= 2:
+            if self._spoke:
+                self._done_summary = None  # the user had more to say: that comes first
+                continue
+            if self.cfg.text_turns and self._repeats >= 2:
                 # Told once that it repeats itself, and it did it again: more
                 # turns only press the same buttons over and over.
                 result.status, result.summary = "asked", "Stopped: I kept repeating the same steps without getting further."
                 self._log("stuck", turn=turn)
                 break
-            if self._refusals and self.cfg.text_turns:
-                # The user said no, or was not there to say yes. Trying the same
-                # thing another way would go around their answer.
-                result.status, result.summary = "asked", "Stopped: a step needed your OK and did not get it."
+            if self._refusals >= 3 and self.cfg.text_turns:
+                # Blocked again and again: it keeps trying what it must not do.
+                result.status, result.summary = "asked", "I stopped there: the next step is one only you should do."
                 self._log("asked", turn=turn, said=result.summary)
                 break
             if self._done_summary is None and self._asked():
@@ -1203,7 +1322,7 @@ class Brain:
                     result.error = "model said done but step_done returned no verdict"
                     break
                 if p is not None and p < self.cfg.done_threshold:
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    if not self.cfg.dry_run and (not self.cfg.max_turns or turn < self.cfg.max_turns):
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."

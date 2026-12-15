@@ -566,7 +566,19 @@ async def _run_async(args, cfg: Config) -> int:
         overlay = shared or Overlay()
         overlay.on_stop = lambda: killswitch.trigger("Stop pressed")
         brain.overlay = executor.overlay = overlay
-        if overlay.running:
+        brain.before = list(getattr(args, "before", []))
+        if getattr(args, "on_brain", None):
+            args.on_brain(brain)
+        if overlay.running and hasattr(provider, "ask"):
+            # No pop-ups: a quick model check allows or blocks a risky step.
+            from .safety.guard import SafetyGuard
+
+            guard = SafetyGuard(provider.ask, printer=out)
+            guard.task = args.text or ""
+            gate.decider, gate.confirm = guard, guard.confirm
+            brain.guard = guard
+            overlay.clear()
+        elif overlay.running:
             gate.confirm = overlay.confirm  # asked where the user is looking, not in this terminal
 
     monitor = None
@@ -581,6 +593,10 @@ async def _run_async(args, cfg: Config) -> int:
                            loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
+        if overlay is not None and overlay.running:
+            # Freefall has a pointer of its own, so the user may move theirs and
+            # scroll meanwhile; only a click or a key is taking over.
+            monitor.ignore = frozenset({"mouse_move", "scroll"})
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
@@ -637,6 +653,7 @@ async def _run_async(args, cfg: Config) -> int:
                 out(f"result: done without the model: {result.summary}")
                 if overlay is not None:
                     overlay.done()
+                args.outcome = result.summary
                 return 0
             if told:
                 brain.hints.append("Already done for this task: " + "; ".join(told))
@@ -644,12 +661,18 @@ async def _run_async(args, cfg: Config) -> int:
                 ms = await ready
                 out(f"model ready after {ms:.0f} ms" if ms else "model not read ahead")
         result = await brain.run(task_text)
+        args.outcome = result.summary or result.status
         if overlay is not None:
             if result.status in ("done", "asked"):
                 overlay.done()
-                overlay.say(result.summary)
+                if result.summary != "done":
+                    overlay.say(result.summary)
             else:
                 overlay.error("Stopped" if result.status == "stopped" else "Couldn't finish")
+                why = {"max_turns": f"I reached the limit of {cfg.max_turns} rounds.", "timeout": "I ran out of time.",
+                       "stopped": "", "unverified": result.summary}.get(result.status, result.error or result.summary)
+                if why:
+                    overlay.say(str(why)[:300])
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
         raise
@@ -780,6 +803,13 @@ async def _reflex_step(line: str, brain, gate, executor, ring, task: str) -> str
     return (await executor.execute(cmd, frame)).error
 
 
+class Said(str):
+    """Words from a call, not typed ones: while a task runs they go to it."""
+
+
+HALT = {"stop", "stop it", "stop that", "stop stop", "cancel", "cancel that"}  # as good as the Stop button
+
+
 async def _companion(args, cfg: Config) -> int:
     from copy import copy
 
@@ -789,7 +819,10 @@ async def _companion(args, cfg: Config) -> int:
     asked: asyncio.Queue = asyncio.Queue()
     put = lambda item: loop.call_soon_threadsafe(asked.put_nowait, item)  # noqa: E731
 
-    overlay = Overlay(on_task=put, on_gone=lambda: put(None))
+    overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)),
+                      on_call=lambda on: loop.call_soon_threadsafe(lambda: state.update(call=on)))
+    state = {"call": False, "brain": None}
+    talk: list[tuple[float, str, str]] = []  # when, what was asked, what came of it
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
         return 2
@@ -798,6 +831,8 @@ async def _companion(args, cfg: Config) -> int:
     from .providers import get_provider
 
     provider = get_provider(cfg.provider, cfg)
+    if hasattr(provider, "video_history"):
+        provider.video_history = 40  # long tasks: start the conversation over rarely
     busy = False
 
     async def stay_ready() -> None:
@@ -809,11 +844,25 @@ async def _companion(args, cfg: Config) -> int:
                 await provider.warm(NATIVE_PROMPT)
 
     ms = await provider.warm(NATIVE_PROMPT)
+    if ms and hasattr(provider, "ask"):
+        from .safety.guard import SafetyGuard
+
+        await SafetyGuard(provider.ask).ready()
     print(f"model ready ({ms:.0f} ms)" if ms else "the model server did not answer; tasks will wait for it")
     keep = asyncio.create_task(stay_ready())
     try:
         while (task := await asked.get()) is not None:
+            if isinstance(task, Said) and task.casefold().strip(" .!,?") in HALT:
+                continue  # nothing is running
             run = copy(args)
+            now = time.monotonic()
+            run.before = [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in talk[-4:] if now - t < 1200]
+            if state["call"]:
+                run.before.append("You are on a call: the user speaks and their words reach you as text, sometimes misheard. "
+                                  "They hear nothing; they watch what you do and read what you write. A remark like \"no, the other one\" or \"make it ten\" "
+                                  "changes what they asked just before: do that again with the change.")
+            state["brain"], run.outcome = None, ""
+            run.on_brain = lambda b: state.update(brain=b)
             run.text, run.overlay, run.provider_obj = task, overlay, provider
             busy = True
             job = asyncio.create_task(_run_async(run, cfg))
@@ -823,12 +872,22 @@ async def _companion(args, cfg: Config) -> int:
                 if not more.done():
                     more.cancel()
                     break
+                word = more.result()
+                if isinstance(word, Said):
+                    print(f"heard: {word}")
+                    if word.casefold().strip(" .!,?") in HALT:
+                        overlay.on_stop and overlay.on_stop()
+                        continue
+                    if state["brain"] is not None:
+                        state["brain"].hear(str(word))
+                        continue
                 overlay.on_stop and overlay.on_stop()  # a new task replaces the running one
                 await asyncio.wait({job})
-                asked.put_nowait(more.result())
+                asked.put_nowait(word)
             if job.exception() is not None:
                 print(f"task failed: {job.exception()}")
                 overlay.error("Something went wrong")
+            talk.append((time.monotonic(), str(task), run.outcome or "stopped"))
             overlay.on_stop = None
             await provider.warm(NATIVE_PROMPT)  # the next task starts from a clean opening
             busy = False
@@ -843,6 +902,9 @@ def cmd_companion(args) -> int:
     if getattr(cfg, "screen_input", "image") != "video" or sys.platform != "darwin":
         print('the companion needs macOS and screen_input = "video" (see VIDEO_INPUT.md)')
         return 2
+    if args.max_turns is None:
+        cfg.max_turns = 0  # no limit: a task ends when it is done, stuck, or stopped by the user
+    cfg.max_seconds = 0
     cfg.dry_run = False
     args.live = True
     if not args.yes_live:

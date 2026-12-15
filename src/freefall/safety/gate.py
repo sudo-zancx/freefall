@@ -204,6 +204,8 @@ class SafetyGate:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing."""
         v = self.rule_check(cmd)
+        if v is None and getattr(self.decider, "sends", None) and self.decider.sends(cmd):
+            return Verdict("confirm", "return sends or runs what was typed here")
         if v is not None and v.action == "deny":
             return v
         if v is None and self.needs_risk_check(cmd):

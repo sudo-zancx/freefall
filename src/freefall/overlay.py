@@ -23,10 +23,12 @@ def client_path() -> Path | None:
 
 class Overlay:
     def __init__(self, on_stop: Callable[[], None] | None = None, argv: list[str] | None = None,
-                 on_task: Callable[[str], None] | None = None, on_gone: Callable[[], None] | None = None):
+                 on_task: Callable[[str], None] | None = None, on_gone: Callable[[], None] | None = None,
+                 on_said: Callable[[str], None] | None = None, on_call: Callable[[bool], None] | None = None):
         self.on_stop = on_stop
         self.on_task = on_task  # with it, a shortcut opens a text field in the panel
         self.on_gone = on_gone
+        self.on_said, self.on_call = on_said, on_call  # a call: each finished thought, and its start and end
         self._proc: subprocess.Popen | None = None
         self._ids = itertools.count(1)
         self._asked: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
@@ -56,6 +58,13 @@ class Overlay:
                     self.on_task(str(json.loads(line[5:])[0]))
                 except (ValueError, IndexError):
                     pass
+            elif word == "said" and self.on_said:
+                try:
+                    self.on_said(str(json.loads(line[5:])[0]))
+                except (ValueError, IndexError):
+                    pass
+            elif word == "call" and self.on_call:
+                self.on_call(rest == ["on"])
             elif word == "answer" and len(rest) == 2:
                 self._answer(rest[0], rest[1] == "yes")
         for key in list(self._asked):  # the panel is gone: nobody said yes
@@ -105,8 +114,18 @@ class Overlay:
     def label(self, label: str, detail: str | None = None) -> None:
         self._send(label=label, **({"detail": detail} if detail else {}))
 
-    def fly(self, x: float, y: float) -> None:
-        self._send(fly=[float(x), float(y)])
+    def fly(self, x: float, y: float, seconds: float | None = None, click: bool = True) -> None:
+        self._send(fly=[float(x), float(y)], click=click, **({"seconds": round(seconds, 3)} if seconds else {}))
+
+    def mark(self, kind: str, rect, label: str = "") -> None:
+        """Draw around something, the pointer tracing the line as a hand would."""
+        self._send(mark=kind, rect=[float(v) for v in rect], text=label)
+
+    def sticky(self, text: str) -> None:
+        self._send(sticky=text)
+
+    def clear(self) -> None:
+        self._send(clear=True)
 
     def say(self, text: str) -> None:
         self._send(say=text)

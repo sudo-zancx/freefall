@@ -75,6 +75,31 @@ def _first_text(AS, elem, limit: int = 12) -> str | None:
     return None
 
 
+def _web_area(AS, root, limit: int = 400):
+    """The web page shown in a window, or None."""
+    queue = [root]
+    while queue and limit > 0:
+        e, limit = queue.pop(0), limit - 1
+        if _attr(AS, e, "AXRole") == "AXWebArea":
+            return e
+        queue.extend(list(_attr(AS, e, "AXChildren") or []))
+    return None
+
+
+def _page_text(AS, web) -> str:
+    """Everything the page says, also what is scrolled out of view. One call
+    (about 5 ms for 27,000 characters in Safari); "" where it is not offered."""
+    err, whole = AS.AXUIElementCopyParameterizedAttributeValue(web, "AXTextMarkerRangeForUIElement", web, None)
+    if err != 0 or whole is None:
+        return ""
+    err, text = AS.AXUIElementCopyParameterizedAttributeValue(web, "AXStringForTextMarkerRange", whole, None)
+    if err != 0 or not isinstance(text, str):
+        return ""
+    lines = (" ".join("".join(c if c.isprintable() else " " for c in line).replace("\ufffc", " ").split())
+             for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable | None:
     """The actionable elements of app `pid` that lie inside `frame`'s view."""
     d = frame.display
@@ -89,13 +114,23 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
         app = AS.AXUIElementCreateApplication(pid)
         AS.AXUIElementSetMessagingTimeout(app, 0.15)  # a busy app must not stall the turn (default is 6 s a call)
         root = _attr(AS, app, "AXFocusedWindow") or app
+        web = _web_area(AS, root)
+        doc, controls, page_refs = [], {}, {}
+        if web is not None:
+            from .webpage import document, read
+
+            lines, controls, page_refs = read(AS, web, pid, lambda r: to_frame(r, view, frame.width, frame.height))
+            doc = document(lines, controls)
+        page = "\n".join(doc)
         queue, seen, out, texts, refs = [root], 0, {}, [], {}
         deadline = time.monotonic() + budget_s
         while queue and seen < MAX_NODES and len(out) < MAX_ELEMENTS and time.monotonic() < deadline:
             elem = queue.pop(0)
             seen += 1
             role = _attr(AS, elem, "AXRole")
-            if role == "AXStaticText" and len(texts) < MAX_TEXTS:
+            if role == "AXWebArea" and page:
+                continue  # read as a document
+            if role == "AXStaticText" and not page and len(texts) < MAX_TEXTS:
                 value = _attr(AS, elem, "AXValue")
                 if isinstance(value, (str, int, float)) and str(value).strip():
                     rect = _rect(AS, elem)
@@ -156,10 +191,13 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
     for t in texts:  # after the controls, so their numbers stay put when a text comes or goes
         if len(out) < MAX_ELEMENTS:
             out[len(out) + 1] = t
+    out.update(controls)
+    refs.update(page_refs)
     if not out:
         return None
     table = ElementTable(f"local-{frame.seq}", frame.seq, frame.width, frame.height, out, truncated=bool(queue))
     table.late = True
+    table.page, table.doc = page, doc
     title = _attr(AS, root, "AXTitle")
     table.title = "".join(c for c in title if c.isprintable())[:80] if isinstance(title, str) else ""
     table.refs = refs  # the live elements behind the numbers, for `LocalElements.act`
@@ -201,7 +239,7 @@ class LocalElements:
                 return f
         return None
 
-    async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.4) -> ElementTable | None:
+    async def wait_for(self, seq: int, width: int, height: int, timeout: float = 1.6) -> ElementTable | None:
         frame = self._frame(seq, width, height)
         pid = frame.meta.get("focus_pid") if frame is not None else None
         self._table, self._pid = None, pid
@@ -212,6 +250,29 @@ class LocalElements:
         except Exception:
             self._table = None
         return self._table
+
+    async def page_ready(self, timeout: float = 5.0) -> None:
+        """Wait while the front window's web page is still loading: a half
+        loaded page reads like a page without the answer."""
+        def loading() -> bool:
+            f = self._latest()
+            pid = f.meta.get("focus_pid") if f is not None else None
+            if not pid:
+                return False
+            try:
+                import ApplicationServices as AS
+
+                app = AS.AXUIElementCreateApplication(pid)
+                AS.AXUIElementSetMessagingTimeout(app, 0.15)
+                root = _attr(AS, app, "AXFocusedWindow")
+                web = _web_area(AS, root) if root is not None else None
+                return web is not None and _attr(AS, web, "AXLoaded") is False
+            except Exception:
+                return False
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and await asyncio.to_thread(loading):
+            await asyncio.sleep(0.1)
 
     def for_frame(self, width: int, height: int) -> ElementTable | None:
         t = self._table
@@ -232,7 +293,7 @@ class LocalElements:
             if role is None:
                 return "stale_target: the control is gone"
             for now, then in ((title, el.get("title")), (label, el.get("label"))):
-                if then and isinstance(now, str) and " ".join(now.split())[:200] != then:
+                if then and not el.get("page") and isinstance(now, str) and " ".join(now.split())[:200] != then:
                     return "stale_target: the control changed"
             if el.get("off"):
                 AS.AXUIElementPerformAction(elem, "AXScrollToVisible")
@@ -278,30 +339,141 @@ class LocalElements:
             await asyncio.sleep(0.02)
         return f"opened, but the front window is {seen or 'unknown'}"
 
-    async def resolve(self, name: str, verb: str, timeout: float = 1.5):
+    async def resolve(self, name: str, verb: str, timeout: float = 1.5, number: int = 0):
         """(id, element, frame) for a control named in the reply before it was
         on screen, or the reason it cannot be used. Only in the app this reply
         works in: the same name in another app is another control."""
         deadline = time.monotonic() + timeout
         near: list[str] = []
+        grey = 0.0  # greyed out, until when to wait for it
         while True:
             f = self._latest()
             if f is not None and f.meta.get("focus_pid") and f.meta.get("focus_pid") == self._pid:
                 table = await asyncio.to_thread(self.reader, f, self._pid)
                 if table is not None:
                     self._table = table
-                    hits = table.find(name, verb)
+                    hits = [number] if table.get(number) else table.find(name, verb)
                     if len(hits) == 1:
                         el = table.get(hits[0])
-                        return "the control is disabled" if el.get("enabled") is False else (hits[0], el, f)
+                        if el.get("enabled") is not False:
+                            return hits[0], el, f
+                        grey = grey or time.monotonic() + 0.9
+                        if time.monotonic() > grey:
+                            return "it is greyed out for now"
+                        await asyncio.sleep(0.05)
+                        continue
                     if hits:
                         return f"{len(hits)} controls have that name"
                     if not near:  # the window is there; give it a moment to finish, no more
                         deadline = min(deadline, time.monotonic() + 0.4)
-                    near = [element_name(e) for e in table.elements.values() if element_name(e)][:12]
+                    near = table.near(name) or [element_name(e) for e in table.elements.values() if element_name(e)][:12]
             if time.monotonic() >= deadline:
                 return "no such control in the front window" + (f"; it has: {', '.join(near)}" if near else "")
             await asyncio.sleep(0.04)
+
+    def _search(self, AS, text: str):
+        """(element, window frame): a control of that name, else the smallest
+        piece of text that contains it, on screen or scrolled out of view."""
+        want = " ".join(text.split()).casefold()
+        if not want or not self._pid:
+            return None, None
+        app = AS.AXUIElementCreateApplication(self._pid)
+        AS.AXUIElementSetMessagingTimeout(app, 0.3)
+        root = _attr(AS, app, "AXFocusedWindow") or app
+        best, size, queue, at, deadline = None, 10**9, [root], 0, time.monotonic() + 0.8
+        while at < len(queue) and at < 6000 and time.monotonic() < deadline:
+            elem = queue[at]
+            at += 1
+            for name in ("AXValue", "AXTitle", "AXDescription"):
+                v = _attr(AS, elem, name)
+                if isinstance(v, str) and len(v) < size and want in " ".join(v.split()).casefold():
+                    if _attr(AS, elem, "AXRole") not in ("AXWindow", "AXWebArea", "AXRadioButton", "AXMenuItem"):
+                        best, size = elem, len(v)
+            if size == len(want):
+                break
+            queue.extend(list(_attr(AS, elem, "AXChildren") or []))
+        return best, _rect(AS, root)
+
+    def locate(self, text: str) -> tuple[float, float, float, float] | None:
+        """Where `text` stands on screen (global points), or None."""
+        try:
+            import ApplicationServices as AS
+
+            best, frame = self._search(AS, text)
+            r = _rect(AS, best) if best is not None else None
+            inside = r and r[2] > 0 and r[3] > 0 and (frame is None or (
+                frame[0] <= r[0] + r[2] / 2 <= frame[0] + frame[2] and frame[1] + 40 <= r[1] + r[3] / 2 <= frame[1] + frame[3]))
+            return r if inside else None
+        except Exception:
+            return None
+
+    def takes_typing(self) -> bool:
+        """Something in the front app has a text cursor."""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.1)
+            e = _attr(AS, app, "AXFocusedUIElement")
+            return e is not None and _attr(AS, e, "AXRole") in FIELDS
+        except Exception:
+            return False
+
+    def ref(self, n: int):
+        return getattr(self._table, "refs", {}).get(n)
+
+    def scroller(self, find: str = "", near: tuple[float, float] | None = None, n: int = 0):
+        """What a scroll moves: (its visible rect, the rect of `find` or None,
+        a function to read that rect again, one giving how far down the pane
+        is, (a function that moves it there, its points of travel) or None). The pane that
+        holds `find`, else the one under `near`, else the largest."""
+        import ApplicationServices as AS
+
+        app = AS.AXUIElementCreateApplication(self._pid)
+        AS.AXUIElementSetMessagingTimeout(app, 0.3)
+        window = _attr(AS, app, "AXFocusedWindow")
+        frame = _rect(AS, window) if window is not None else None
+        target = self.ref(n) if n else self._search(AS, find)[0] if find else None
+        goal = _rect(AS, target) if target is not None else None
+        pane, up = None, target
+        while up is not None and _attr(AS, up, "AXRole") not in ("AXWindow", "AXApplication"):
+            if _attr(AS, up, "AXRole") == "AXScrollArea":
+                pane = up  # the outermost: on a page the page itself
+            up = _attr(AS, up, "AXParent")
+        if pane is None and window is not None:
+            panes, queue, at = [], [window], 0
+            while at < len(queue) and at < 400:
+                elem = queue[at]
+                at += 1
+                role = _attr(AS, elem, "AXRole")
+                if role == "AXScrollArea":
+                    r = _rect(AS, elem)
+                    if r and r[2] > 40 and r[3] > 40:
+                        panes.append((elem, r))
+                if role != "AXWebArea":
+                    queue.extend(list(_attr(AS, elem, "AXChildren") or []))
+            under = [p for p in panes if near and p[1][0] <= near[0] <= p[1][0] + p[1][2] and p[1][1] <= near[1] <= p[1][1] + p[1][3]]
+            if panes:
+                pane = max(under or panes, key=lambda p: p[1][2] * p[1][3])[0]
+        rect = _rect(AS, pane) if pane is not None else frame
+        if rect and frame:  # the part of it one can see
+            x, y = max(rect[0], frame[0]), max(rect[1], frame[1])
+            rect = (x, y, min(rect[0] + rect[2], frame[0] + frame[2]) - x, min(rect[1] + rect[3], frame[1] + frame[3]) - y)
+
+        bar = _attr(AS, pane, "AXVerticalScrollBar") if pane is not None else None
+        full = _rect(AS, pane) if pane is not None else None
+        inner = [r[3] for c in (_attr(AS, pane, "AXChildren") or [])[:8] if (r := _rect(AS, c))] if pane is not None else []
+        span = max(inner, default=0) - (full[3] if full else 0)  # how many points there are to scroll
+
+        def place(v: float) -> bool:
+            """Move the page by its scroll bar: no wheel, so nobody's pointer is needed."""
+            return AS.AXUIElementSetAttributeValue(bar, "AXValue", min(1.0, max(0.0, v))) == 0
+
+        def progress() -> float | None:
+            v = _attr(AS, bar, "AXValue") if bar is not None else None
+            return float(v) if v is not None else None
+
+        return rect, goal, (lambda: _rect(AS, target) if target is not None else None), progress, (place, span) if bar is not None and span > 1 else None
 
     def menu(self, path: str) -> str | None:
         """Press a menu bar command of the app this reply works in: "File > New".

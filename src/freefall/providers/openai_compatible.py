@@ -119,6 +119,15 @@ class OpenAICompatibleProvider:
         self._pending = []
         self._pending_seq = 0
 
+    async def ask(self, messages: list[dict], timeout: float = 4.0, max_tokens: int = 8, effort: str = "") -> str:
+        """One short question beside the conversation, answered in a word or two."""
+        payload = {"model": self.model, "max_tokens": max_tokens, "temperature": 0, "stream": False, "messages": messages}
+        if effort or self.reasoning_effort:
+            payload["reasoning_effort"] = effort or self.reasoning_effort
+        reply = await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
+                                base_url=self.base_url, timeout=timeout)
+        return str(reply["choices"][0]["message"].get("content") or "")
+
     async def warm(self, system: str) -> float | None:
         """Have the server read the system prompt before a task needs it.
 

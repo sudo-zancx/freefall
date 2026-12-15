@@ -147,6 +147,12 @@ class QuartzBackend:
             ev = Q.CGEventCreateScrollWheelEvent(self.source, Q.kCGScrollEventUnitLine, 2, e.dy, e.dx)
             self._post(ev, e.flags)
             return
+        if e.kind == "scroll_px":  # a slice of a smooth scroll, aimed at a point without moving the user's pointer
+            ev = Q.CGEventCreateScrollWheelEvent(self.source, Q.kCGScrollEventUnitPixel, 2, e.dy, e.dx)
+            Q.CGEventSetIntegerValueField(ev, Q.kCGScrollWheelEventIsContinuous, 1)
+            Q.CGEventSetLocation(ev, (e.x, e.y))
+            self._post(ev, e.flags)
+            return
         raise ValueError(f"unknown event kind {e.kind}")
 
 

@@ -34,6 +34,7 @@ class UserInputMonitor:
         self._loop = None
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
+        self.ignore: frozenset[str] = frozenset()  # kinds of input that are not the user taking over
 
     # Exposed for tests: feed a synthetic event description.
     def handle(self, kind: str, keycode: int | None, tagged: bool, now: float | None = None) -> None:
@@ -44,6 +45,8 @@ class UserInputMonitor:
             if self.killswitch.on_escape(now) and self.on_kill:
                 self.on_kill()
                 return
+        if kind in self.ignore:
+            return
         self.last_user_input = now
         self.user_events += 1
         if self.on_user_input:
