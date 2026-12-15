@@ -70,27 +70,53 @@ Earlier clips were fully served from the server's cache on every turn (4,250 of 
 tokens by turn six with read-ahead). The model sometimes answers `inspect` (zoom) before clicking
 at 640 px.
 
+## Click accuracy on real controls
+
+FixtureApp (this repo's test app, 420x372 pt) in front on a 1920x1080 display, captured by the
+stream backend, through the planner prompt, provider and parser. Four targets (Search button,
+Search field, Send button, window close button), each asked twice with a fresh session; a hit is a
+click inside the control. Samples were kept only while FixtureApp was the front app.
+
+| What the model was sent | Hits |
+|---|---|
+| Whole screen, screenshot at 1280 px | 2 of 8 |
+| Whole screen, video at 640 px | 0 of 8 |
+| Whole screen, video at 1280 px | 1 of 8 |
+| The app's window only at full size, screenshot | 6 of 8 |
+| The app's window only at full size, video (640 px cap, not reached) | 8 of 8 |
+
+On the whole screen a 24 pt button is 16 px high at 1280 px and 8 px at 640 px, and the model often
+could not find the window at all (`open "FixtureApp"`, `find`). Sending one window at full size
+fixes this on the test app. Eight samples per row on one simple app: enough to show the direction,
+not a general accuracy figure. Whole-screen work needs more pixels on the target (window capture,
+`inspect`, or the app's element table) before its clicks can be trusted.
+
+## The macOS app path
+
+Run once with the headless client (`freefall-client connect --capture app --target-app FixtureApp
+--mode dry-run`) against a brain with video input: the client's ScreenCaptureKit stream sent the
+window, the brain built the clip, and the model answered `click`, `type "tea"`, `click`, `done` in
+one turn. Both clicks were inside the right controls by the boxes above. First command after 4.0 s
+(first turn of a session, nothing cached). No element table was sent (Accessibility was not
+granted to the process that ran it). Freefall.app itself was not run.
+
 ## Verified and not verified
 
 Verified:
 - Offline tests for the clip container, sampling, session, read-ahead and the planner loop in dry
   run against a mock server: `tests/test_video_session.py` (18 tests).
 - The stream backend on a real display: 50 frames pushed in 5 s with no capture calls.
-- One real-screen dry run through the command line (stream capture, video session, Basalt): the
-  task finished in a single turn, so the multi-turn cache and read-ahead were exercised only on
-  synthetic screens.
+- Real-screen dry runs through the command line and through the headless app client. Each finished
+  in a single turn, so the multi-turn cache and read-ahead were exercised only on synthetic screens.
 
 Not verified:
-- Click accuracy on real controls. A first attempt against FixtureApp on the real screen gave no
-  usable result: the window was not in front, and a rerun was stopped part-way. No real-target
-  number exists yet. The synthetic figures above are plain drawn buttons and say little about
-  small or crowded real targets.
 - Read-ahead on a real screen, and how often it overlaps real waiting time.
-- The macOS app with video input (only the command line was run).
-- Live mode (`--live`): nothing has been injected with video input; dry runs only.
+- Freefall.app (the windowed app) with video input; only its headless client was run.
+- Live mode (`--live`, `drive`): nothing has been injected with video input; dry runs only.
+- Accuracy beyond the eight-sample rows above: other apps, dense interfaces, small targets.
 - Any server other than Basalt. `fps` and `max_frames` on the `video_url` part are Basalt's
   fields; another server may ignore or reject them.
-- On the real dry run the model pressed the shortcut for Desktop where the task asked for Downloads.
+- On one real dry run the model pressed the shortcut for Desktop where the task asked for Downloads.
 - Windows and Linux capture (the stream backend is macOS only; other systems keep `mss`).
 
 ## Test suite
