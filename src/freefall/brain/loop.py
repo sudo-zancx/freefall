@@ -19,6 +19,7 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
+from ..capture.clip import sample_window
 from ..commands import (
     GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name,
     parse_line, quote,
@@ -519,7 +520,14 @@ class Brain:
     # ------------------------------------------------------------------- turn
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
-        frames = self.ring.latest(self.cfg.frames_per_turn)
+        wanted = getattr(self.provider, "frames_wanted", 0)
+        if wanted:
+            # A provider that reads video gets what was on screen at evenly
+            # spaced times up to now, so the clip it builds keeps real timing.
+            frames = sample_window(self.ring.latest(64), self.clock.now(), count=wanted,
+                                   fps=getattr(self.provider, "video_fps", 2))
+        else:
+            frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest

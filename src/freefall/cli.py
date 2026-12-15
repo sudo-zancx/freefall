@@ -381,6 +381,11 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     return line, fix
 
 
+def _capture_choice(asked: str, cfg) -> str:
+    """With the screen sent as video, capture from a screen stream unless a backend was named."""
+    return "sck-stream" if asked == "auto" and getattr(cfg, "screen_input", "image") == "video" else asked
+
+
 def _port_open(host: str, port: int) -> bool:
     import socket
 
@@ -489,7 +494,7 @@ async def _run_async(args, cfg: Config) -> int:
 
     try:
         display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        backend = make_backend(_capture_choice(args.capture_backend, cfg), cfg.exclude_bundle_ids)
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         tele.close()
@@ -785,7 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="read VENDOR's key from env var ENV (e.g. anthropic=MY_CLAUDE_KEY)")
         sp.add_argument("--display", type=int, help="0 = display under cursor (default), N = Nth display")
         sp.add_argument("--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture (macOS only)")
-        sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck", "mss"])
+        sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck", "sck-stream", "mss"])
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)

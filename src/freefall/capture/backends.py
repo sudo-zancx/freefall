@@ -3,6 +3,10 @@
 - ScreenCaptureKit (macOS 14+): SCScreenshotManager with an SCContentFilter
   that can exclude apps by bundle id. The GPU scales to the target size, so a
   5K display costs about the same as a 1280 px one.
+- ScreenCaptureKit stream (macOS 14+): one SCStream that delivers frames as
+  the screen changes, the same source a screen recorder uses. `grab` returns
+  the newest delivered frame, so nothing is captured per call. Used when the
+  screen goes to the model as video.
 - mss: portable fallback (CGWindowListCreateImage on macOS). Scales on CPU.
 """
 from __future__ import annotations
@@ -107,6 +111,123 @@ class SCKBackend:
         return _cgimage_to_pil(image)
 
 
+class SCKStreamBackend(SCKBackend):
+    """A running ScreenCaptureKit stream. The system pushes a frame whenever
+    the screen content changes (at most `fps` a second); `grab` hands out the
+    newest one. An unchanged screen delivers nothing new, which is what a
+    video of a still screen is."""
+
+    name = "screencapturekit-stream"
+
+    def __init__(self, exclude_bundle_ids: list[str] | None = None, shows_cursor: bool = True, fps: float = 10.0):
+        super().__init__(exclude_bundle_ids, shows_cursor)
+        self.fps = fps
+        self._lock = threading.Lock()
+        self._stream = None
+        self._output = None
+        self._key: tuple | None = None
+        self._latest: Image.Image | None = None
+        self._arrived = threading.Event()
+        self.frames_delivered = 0  # complete frames the stream has pushed
+        self.last_frame_at: float | None = None
+
+    def _on_sample(self, sample_buffer) -> None:
+        import CoreMedia as CM
+        import Quartz as Q
+        import ScreenCaptureKit as SCK
+
+        info = CM.CMSampleBufferGetSampleAttachmentsArray(sample_buffer, False)
+        status = info[0].get(SCK.SCStreamFrameInfoStatus) if info else None
+        if status is not None and int(status) != SCK.SCFrameStatusComplete:
+            return  # idle, blank or suspended: no new pixels
+        pixels = CM.CMSampleBufferGetImageBuffer(sample_buffer)
+        if pixels is None:
+            return
+        ci = Q.CIImage.imageWithCVPixelBuffer_(pixels)
+        if self._ci is None:
+            self._ci = Q.CIContext.contextWithOptions_(None)
+        cg = self._ci.createCGImage_fromRect_(ci, ci.extent())
+        if cg is None:
+            return
+        img = _cgimage_to_pil(cg)
+        with self._lock:
+            self._latest = img
+            self.frames_delivered += 1
+            self.last_frame_at = time.monotonic()
+        self._arrived.set()
+
+    def _start(self, display: DisplayGeometry, max_edge: int) -> None:
+        import CoreMedia as CM
+        import ScreenCaptureKit as SCK
+
+        self.close()
+        filt = self._get_filter(display)
+        w, h = fit_size(int(display.width_pt * display.scale), int(display.height_pt * display.scale), max_edge)
+        cfg = SCK.SCStreamConfiguration.alloc().init()
+        cfg.setWidth_(w)
+        cfg.setHeight_(h)
+        cfg.setShowsCursor_(self.shows_cursor)
+        cfg.setScalesToFit_(True)
+        cfg.setQueueDepth_(3)
+        cfg.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
+        cfg.setMinimumFrameInterval_(CM.CMTimeMake(1, max(1, int(round(self.fps)))))
+        self._ci = None
+        self._arrived.clear()
+        self._latest = None
+        output = _stream_output_class().alloc().init()
+        output.backend = self
+        stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(filt, cfg, None)
+        ok, error = stream.addStreamOutput_type_sampleHandlerQueue_error_(output, SCK.SCStreamOutputTypeScreen, None, None)
+        if not ok:
+            raise CaptureError(f"could not attach to the screen stream: {error}")
+        (error,) = _wait(lambda hnd: stream.startCaptureWithCompletionHandler_(hnd))
+        if error is not None:
+            raise CaptureError(f"screen stream did not start (Screen Recording permission?): {error}")
+        self._stream, self._output, self._key = stream, output, (display.display_id, max_edge)
+
+    def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
+        if self._stream is None or self._key != (display.display_id, max_edge):
+            self._start(display, max_edge)
+        if self._latest is None and not self._arrived.wait(3.0):
+            raise CaptureError("the screen stream delivered no frame")
+        with self._lock:
+            return self._latest
+
+    def close(self) -> None:
+        stream, self._stream, self._output, self._key = self._stream, None, None, None
+        if stream is not None:
+            try:
+                _wait(lambda hnd: stream.stopCaptureWithCompletionHandler_(hnd), timeout=2.0)
+            except CaptureError:
+                pass
+
+
+_STREAM_OUTPUT = None
+
+
+def _stream_output_class():
+    """The SCStreamOutput receiver, defined on first use so importing this
+    module never needs pyobjc."""
+    global _STREAM_OUTPUT
+    if _STREAM_OUTPUT is None:
+        import objc
+        from Foundation import NSObject
+
+        class FreefallStreamOutput(NSObject, protocols=[objc.protocolNamed("SCStreamOutput")]):
+            backend = None
+
+            def stream_didOutputSampleBuffer_ofType_(self, stream, sample_buffer, kind):
+                backend = self.backend
+                if backend is not None and kind == 0:  # SCStreamOutputTypeScreen
+                    try:
+                        backend._on_sample(sample_buffer)
+                    except Exception:
+                        pass  # one bad frame must not end the stream
+
+        _STREAM_OUTPUT = FreefallStreamOutput
+    return _STREAM_OUTPUT
+
+
 class MSSBackend:
     name = "mss"
 
@@ -137,8 +258,14 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
             raise CaptureError("--exclude-app requires macOS. Windows captures the entire selected display.")
         if prefer in ("sck", "screencapturekit"):
             raise CaptureError("sck is macOS-only; use --capture-backend mss on Windows")
-        if prefer == "auto":
+        if prefer in ("auto", "sck-stream", "stream"):
             prefer = "mss"
+    if prefer in ("sck-stream", "stream"):
+        try:
+            return SCKStreamBackend(exclude_bundle_ids)
+        except Exception as exc:  # pyobjc missing or macOS < 14: fall back to grabs
+            errors.append(f"sck-stream: {exc}")
+            prefer = "auto"
     if prefer in ("auto", "sck", "screencapturekit"):
         try:
             return SCKBackend(exclude_bundle_ids)

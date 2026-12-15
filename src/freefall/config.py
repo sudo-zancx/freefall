@@ -128,6 +128,18 @@ class Config:
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
+    # How the screen reaches a local (OpenAI-compatible) model. "image": one
+    # screenshot in a fresh prompt per turn. "video": short clips appended to
+    # one running conversation, for a server that reads video and keeps a
+    # prefix cache (providers/openai_compatible.py). The clip's long edge sets
+    # the cost per turn: fewer pixels, fewer tokens, faster turns.
+    screen_input: str = "image"  # "image" | "video"
+    video_edge: int = 640
+    video_frames: int = 4
+    # Sent as `reasoning_effort` to a local server when set (e.g. "none" for
+    # quick planner turns on a model that otherwise thinks first).
+    reasoning_effort: str = ""
+
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
     risk_timeout_s: float = 2.5

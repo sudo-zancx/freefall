@@ -100,3 +100,6 @@ class Capturer:
         if self._thread:
             self._thread.join(timeout=2.0)
             self._thread = None
+        close = getattr(self.backend, "close", None)
+        if close:
+            close()  # a stream backend keeps capturing until told to stop
