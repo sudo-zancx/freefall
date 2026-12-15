@@ -73,6 +73,29 @@ def put_pointer(point) -> None:
 GO_MENU = {"Desktop", "Documents", "Downloads", "Applications"}
 
 
+def apps_here() -> str:
+    """The apps that are open and the ones in the Dock, by the names `open`
+    takes: people call them by half a name ("the phone mirroring thing")."""
+    try:
+        import AppKit
+        import ApplicationServices as AS
+
+        apps = AppKit.NSWorkspace.sharedWorkspace().runningApplications()
+        running = sorted({str(a.localizedName()) for a in apps if a.activationPolicy() == 0})
+        dock, names = next((a for a in apps if a.bundleIdentifier() == "com.apple.dock"), None), []
+        if dock is not None:
+            elem = AS.AXUIElementCreateApplication(dock.processIdentifier())
+            AS.AXUIElementSetMessagingTimeout(elem, 0.2)
+            for group in AS.AXUIElementCopyAttributeValue(elem, "AXChildren", None)[1] or []:
+                for item in AS.AXUIElementCopyAttributeValue(group, "AXChildren", None)[1] or []:
+                    if AS.AXUIElementCopyAttributeValue(item, "AXSubrole", None)[1] == "AXApplicationDockItem":
+                        names.append(str(AS.AXUIElementCopyAttributeValue(item, "AXTitle", None)[1]))
+        rest = [n for n in names if n not in running]
+        return f"Apps open now: {', '.join(running)}." + (f" Also in the Dock: {', '.join(rest)}." if rest else "")
+    except Exception:
+        return ""
+
+
 def _plain(task: str) -> str:
     """The request without the way people open one: "hey, can you open ..."."""
     import re
@@ -101,11 +124,15 @@ def named_app(task: str) -> str | None:
             names.update(p.stem for p in Path(d).iterdir() if p.suffix == ".app")
         except OSError:
             continue
-    best = None
+    best, end, opens = None, 0, False
     for name in names:
-        m = re.match(rf"\s*(?:please\s+)?(?:open|launch|start|go to|switch to|in|on|using|with)\s+(?:the\s+|up\s+)?{re.escape(name)}\b", task, re.I)
-        if m and (best is None or len(name) > len(best)):
-            best = name
+        # Said aloud, "iPhone Mirroring" is "the phone mirroring".
+        said = re.escape(name[1:]) if re.match(r"i[A-Z]", name) else None
+        m = re.match(rf"\s*(?:please\s+)?(open|launch|start|go to|switch to|in|on|using|with)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:{re.escape(name)}{'|' + said if said else ''})\b", task, re.I)
+        if m and m.end() > end:
+            best, end, opens = name, m.end(), m.group(1).casefold() not in ("in", "on", "using", "with")
+    if best and opens and not re.match(r"\s*(?:$|[,.;:!?]|(?:and|then|to|so|app|application|tab|window|up|for|in|on|please|again|now)\b)", task[end:], re.I):
+        return None  # "open Phone something": another thing than Phone, the model knows better
     return best
 
 
@@ -125,8 +152,8 @@ def reflex(task: str) -> list[str] | None:
         return None
     bare = start.removeprefix("~/")
     text = _plain(task).strip().rstrip(".!").strip()
-    m = re.match(rf"(?:please\s+)?(?:(?:open|launch|start|show|go to|switch to|bring up)(?:\s+up)?|in)\s+(?:the\s+|my\s+)?{re.escape(bare)}"
-                 r"(?:\s+(?:app|folder))?(?:\s+in\s+(?:the\s+)?finder)?", text, re.I)
+    m = re.match(rf"(?:please\s+)?(?:(?:open|launch|start|show|go to|switch to|bring up)(?:\s+up)?|in)\s+(?:the\s+|my\s+)?(?:{re.escape(bare)}{'|' + re.escape(bare[1:]) if re.match('i[A-Z]', bare) else ''})"
+                 r"(?:\s+(?:app|folder|tab|window))?(?:\s+in\s+(?:the\s+)?finder)?", text, re.I)
     if not m:
         return None
     rest = text[m.end():]

@@ -212,6 +212,7 @@ class Brain:
         self.overlay = None  # overlay.Overlay for a run without the app
         self._number_hold = False
         self.before: list[str] = []  # earlier requests in this sitting and what came of them
+        self._menus = ""  # the menu commands the model was last told of
         self._spoke = False  # the user said something during this task that no turn has seen
         self._hears = 0  # how much of the transcript the model has been told
         self._look = True  # this turn came with a picture
@@ -288,7 +289,7 @@ class Brain:
     # --------------------------------------------------------------- grounding
     async def ground_target(self, utterance: str, frame: Frame) -> None:
         """Resolve 'this/that' to an AX element near the cursor via `target`."""
-        if not DEICTIC.search(utterance) or not self.ax_chain or not self.cursor or frame.display is None:
+        if self.cfg.text_turns or not DEICTIC.search(utterance) or not self.ax_chain or not self.cursor or frame.display is None:
             return
         try:
             gx, gy = self.cursor()
@@ -412,7 +413,7 @@ class Brain:
             if self.overlay:
                 self.overlay.say(cmd.args["text"])
         elif cmd.verb == "inspect" and self.cfg.text_turns and cmd.args.get("w", 0) * cmd.args.get("h", 0) >= 0.8 * frame.width * frame.height:
-            self._wants_look = len(self._turn_verbs) == 1
+            self._wants_look = self._turn_verbs <= {"inspect", "think", "note", "say", "wait"}
             self._seen_view = None  # all of the view: the next turn's own picture is that
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
@@ -752,6 +753,9 @@ class Brain:
         already seen, whose accessibility list names enough controls to work
         from. Reading a clip costs a local server about a second; the list
         costs a tenth of that. Any doubt sends the picture."""
+        if self._wants_look:
+            self._seen_view = (frame.meta.get("focus_pid"), frame.width, frame.height)
+            return False
         view = (frame.meta.get("focus_pid"), frame.width, frame.height)
         seen, self._seen_view = self._seen_view == view, view
         if not self.cfg.text_turns or self.extra_images or getattr(self.provider, "_turns", None) is None:
@@ -762,7 +766,7 @@ class Brain:
             # thin lists get the picture, and the model can ask for one.
             if table is None:
                 return False
-            if len(table.page) > 400 and not self._wants_look:
+            if len(table.page) > 400:
                 return True  # a web page is its text; the model can ask for the picture
             if sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el)) < 8:
                 return False
@@ -792,8 +796,10 @@ class Brain:
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
-        look = not self._skip_pixels(frame, table)
         trouble = any(w in x for x in self.feedback for w in ("rejected", "failed", "Nothing changed", "same steps", "did not move", "blocked"))
+        if self._hears < len(self.transcript) or trouble and not getattr(table, "page", ""):
+            self._wants_look = True  # the user talks about what is there, or it did not go as the list had it: see for yourself
+        look = not self._skip_pixels(frame, table)
         self._wants_look = False
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -802,13 +808,19 @@ class Brain:
             if t.app_response_t is not None and t.feedback_t is None and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq:
                 t.feedback_t = request_t
         cursor_px = self._cursor_px(frame)
+        named = sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText") if table else 0
+        if self.cfg.text_turns and named < 5 and not getattr(table, "page", "") and hasattr(self.elements, "commands"):
+            menus = await asyncio.to_thread(self.elements.commands)
+            if menus and (menus != self._menus or turn == 1):
+                self._menus = menus
+                self.feedback.append(f"This window names few controls; its menu commands work with press, surer than a click: {menus}")
         self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n".join(self._notes())
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
         self._look = look or not native
         if native:
             title = getattr(table, "title", "")
             context = native_context(
-                task=self.task, turn=turn, last_turn=bool(self.cfg.max_turns) and turn >= self.cfg.max_turns,
+                task=self.task, latest=self.transcript[-3:], turn=turn, last_turn=bool(self.cfg.max_turns) and turn >= self.cfg.max_turns,
                 notes=self._recap(), page=self._page_part(table),
                 window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],

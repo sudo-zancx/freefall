@@ -35,7 +35,7 @@ enum OverlayBridge {
         }
         if !on { (voice as? VoiceCall)?.stop(); voice = nil; return }
         let v = VoiceCall()
-        v.onHeard = { m.transcript($0) }
+        v.onHeard = { m.transcript($0); emit("hearing", $0) }
         v.onSaid = { emit("said", $0) }
         v.onLevel = { m.setMicLevel($0) }
         v.onEnd = { why in

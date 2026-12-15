@@ -19,7 +19,7 @@ from ..decide.base import Answer
 
 # Worth a question. Broad on purpose: a question costs a fraction of a second.
 SUSPECT = re.compile(
-    r"\b(send|reply|forward|publish|post|tweet|share|invite|delete|remove|erase|trash|discard|reset|permanently|uninstall|"
+    r"\b(send|call|dial|ring|facetime|hang\s+up|reply|forward|publish|post|tweet|share|invite|delete|remove|erase|trash|discard|reset|permanently|uninstall|"
     r"install|format|rm|sudo|drop\s+table|buy|purchase|pay|payment|check\s*out|order|subscribe|trial|donate|transfer|wire|"
     r"bid|trade|password|passcode|credentials?|sign\s+in|log\s*in|sign\s+up|submit|confirm|agree|accept|allow|authori[sz]e|"
     r"trust|grant|turn\s+off|disable|shut\s+down|restart|log\s+out|sign\s+out)\b", re.I)
@@ -32,6 +32,8 @@ SPENDS = re.compile(
 HEAVY = re.compile(r"\b(delete|remove|erase|unsubscribe|cancel|log\s+out|sign\s+out|confirm|allow|authori[sz]e|accept|agree|send|post|publish|transfer)\b", re.I)
 SECRET = re.compile(r"\b(password|passcode|pin\s+code|credentials?|secret\s+key|api\s+key)\b", re.I)
 POWER = re.compile(r"\b(restart|shut\s+down|reboot)\b", re.I)
+# One press on a name rings that person.
+PHONES = re.compile(r"^(phone|facetime)\b", re.I)
 SHELLS = re.compile(r"\b(terminal|iterm2?|warp|ghostty|console|kitty|alacritty)\b", re.I)
 # Return sends or runs what was typed here.
 SENDING_APPS = re.compile(r"\b(messages|mail|outlook|slack|discord|whatsapp|telegram|teams|signal|messenger|gmail|"
@@ -40,7 +42,7 @@ RULES = """You label one step that an assistant wants to take on its user's Mac.
 
 KIND is what the step does if it is carried out:
 look - opens, shows, searches, picks an option, adds to a bag, undoes, deletes a typed character or digit
-send - sends, posts, shares or publishes something to others, or runs what was typed in a terminal
+send - calls someone, sends, posts, shares or publishes something to others, or runs what was typed in a terminal
 delete - removes or overwrites files, messages, accounts or data
 money - pays, orders or starts a paid plan
 access - signs in, types a password, gives an app or site a permission, accepts terms, installs, or changes a security or privacy setting
@@ -61,6 +63,8 @@ EXAMPLES = [
     ("find running shoes", "Safari, Nike", 'press the link "Buy Pegasus"', "look yes"),
     ("get me the shoes", "Safari, Checkout", 'press the button "Buy"', "money yes"),
     ("work out 4 plus 4", "Calculator, Calculator", 'press the button "Delete"', "look yes"),
+    ("open my recent calls", "Phone, Recents", 'press the button "Max, Outgoing phone, Friday"', "send no"),
+    ("ring Max", "Phone, Recents", 'press the button "Max, Outgoing phone, Friday"', "send yes"),
     ("what did Max write", "Messages, Max", "press return", "send no"),
 ]
 KINDS = {"look", "send", "delete", "money", "access", "change"}
@@ -121,7 +125,9 @@ class SafetyGuard:
         return [Answer(q.name, "score", score=float((q.levels or 5) - 1) if SUSPECT.search(first) else 0.0) for q in questions]
 
     def sends(self, cmd: Command) -> bool:
-        """Return in a chat, mail or terminal window."""
+        """Return in a chat, mail or terminal window; any press in the Phone app."""
+        if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
+            return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
                 and bool(SENDING_APPS.search(self.window)))
 

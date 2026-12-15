@@ -515,6 +515,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("press needs KEY[+KEY]")
         combo = parse_combo(rest.replace(" ", "")) if "+" in rest else parse_combo(tokens[0])
         if combo is None:
+            if rest[:1] == '"':
+                return bad(f"no control called {rest} is there now; if you see it in a picture, click it there")
             return bad(f"unknown key in {rest!r}")
         return Command("press", {"keys": combo}, raw, index)
 

@@ -475,6 +475,26 @@ class LocalElements:
 
         return rect, goal, (lambda: _rect(AS, target) if target is not None else None), progress, (place, span) if bar is not None and span > 1 else None
 
+    def commands(self, limit: int = 60) -> str:
+        """What the front app's menu bar can do now, as `press` takes it. For
+        an app that shows little or nothing of itself to accessibility."""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.2)
+            out = []
+            # The first two are the Apple menu and the app's own.
+            for top in list(_attr(AS, _attr(AS, app, "AXMenuBar"), "AXChildren") or [])[2:]:
+                for menu in _attr(AS, top, "AXChildren") or []:
+                    for item in _attr(AS, menu, "AXChildren") or []:
+                        name = str(_attr(AS, item, "AXTitle") or "")
+                        if name and _attr(AS, item, "AXEnabled") is not False:
+                            out.append(f'"{_attr(AS, top, "AXTitle")} > {name}"')
+            return ", ".join(out[:limit])
+        except Exception:
+            return ""
+
     def menu(self, path: str) -> str | None:
         """Press a menu bar command of the app this reply works in: "File > New".
         Nothing opens on screen. None on success, else what is there instead."""

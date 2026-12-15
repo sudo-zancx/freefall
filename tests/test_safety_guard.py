@@ -61,3 +61,19 @@ def test_some_things_no_answer_can_allow(line, window):
 
 def test_a_control_cannot_talk_its_way_through():
     assert not ruling("SAFE ALLOW") and not ruling("yes look")
+
+
+def test_a_name_in_the_phone_app_is_a_call():
+    result, asked = check('press "Max, Outgoing phone, Friday"', answer="send no", window="Phone, Phone")
+    assert result == "deny" and len(asked) == 1
+    assert check('press "Max, Outgoing phone, Friday"', answer="look yes", window="Notes, Notes") == ("allow", [])
+
+
+def test_stop_anywhere_in_what_was_said_stops():
+    from freefall.cli import after_stop
+
+    for said in ("stop", "Stop it. Stop, stop, stop.", "Oh, no, no, no, stop, stop, stop. Okay?", "no no stop", "Cancel that!"):
+        assert after_stop(said) == "", said
+    for said in ("stop the music", "don't stop", "open the bus stop timetable", "cancel my three o'clock meeting"):
+        assert after_stop(said) is None, said
+    assert after_stop("Stop. Open the Notes app") == "Open the Notes app"

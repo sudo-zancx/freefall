@@ -171,6 +171,8 @@ How a turn works:
 - No line break inside type text: to submit, write press return on its own line.
 - Count repeated steps exactly; where the app has a direct way, use that: in Calculator type the whole sum, type "45+67*2", then press return.
 - A failed step skips the steps after it. Then do it another way: a name from the list, a menu path, a shortcut.
+- Do what was asked and no more. Asked for one press or one word, do that and write done; leave what comes next to the user. When you cannot tell what they mean, ask with say instead of trying things.
+- When a window says it cannot go on (not found, not connected, locked, offline), keys and clicks do not help: try its own button for it once, then tell the user with say what is in the way.
 - Write done alone, after you have seen that it worked, with the result the window shows now, not the one you expect.
 
 How you come across:
@@ -195,12 +197,14 @@ Rules:
 
 def native_context(*, task: str, turn: int, window: str, elements: list[str] | None, picture: bool, steps: list[str],
                    feedback: list[str], hints: list[str], held: str, notes: list[str] | None = None,
-                   transcript: list[str] | None = None, last_turn: bool = False, page: str = "") -> str:
+                   transcript: list[str] | None = None, last_turn: bool = False, page: str = "", latest: list[str] | None = None) -> str:
     """One turn's facts and nothing the system prompt already says: every token
     here is read anew, about 0.5 ms each on a local server."""
     lines = [f"Task: {task}"]
+    if latest:  # stays in sight on every turn, or the older words win again
+        lines = ["What the user wants now: " + latest[-1], "Said before that, only to understand it: " + " / ".join([task, *latest[:-1]])]
     if transcript:
-        lines.append("The user says now: " + " ".join(transcript))
+        lines.append("The user said this just now: do it, and drop what you were doing.")
     if notes:
         lines.append("What you noted and did so far:\n" + "\n".join(notes))
     if turn == 1:

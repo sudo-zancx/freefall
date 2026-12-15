@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import errno
 import os
+import re
 import sys
 import time
 from contextlib import aclosing
@@ -567,6 +568,10 @@ async def _run_async(args, cfg: Config) -> int:
         overlay.on_stop = lambda: killswitch.trigger("Stop pressed")
         brain.overlay = executor.overlay = overlay
         brain.before = list(getattr(args, "before", []))
+        if live and getattr(executor, "local_elements", None) is not None:
+            from .act.executor import apps_here
+
+            brain.before.insert(0, apps_here())
         if getattr(args, "on_brain", None):
             args.on_brain(brain)
         if overlay.running and hasattr(provider, "ask"):
@@ -807,7 +812,18 @@ class Said(str):
     """Words from a call, not typed ones: while a task runs they go to it."""
 
 
-HALT = {"stop", "stop it", "stop that", "stop stop", "cancel", "cancel that"}  # as good as the Stop button
+_HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
+
+
+def after_stop(text: str) -> str | None:
+    """Saying stop, anywhere in a sentence, is as good as the Stop button.
+    None when nobody said it, else the words that came after the last one.
+    "Stop the music" is a task, not a stop."""
+    said = list(_HALT.finditer(text.replace("\u2019", "'")))
+    if not said:
+        return None
+    rest = text[said[-1].end():].strip(" .!,?-")
+    return rest if len(rest.split()) > 2 else ""
 
 
 async def _companion(args, cfg: Config) -> int:
@@ -822,6 +838,12 @@ async def _companion(args, cfg: Config) -> int:
     overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)),
                       on_call=lambda on: loop.call_soon_threadsafe(lambda: state.update(call=on)))
     state = {"call": False, "brain": None}
+
+    def hearing(text: str) -> None:  # words as they are spoken: a stop does not wait for the end of the sentence
+        if after_stop(text) is not None and overlay.on_stop:
+            overlay.on_stop()
+
+    overlay.on_hearing = hearing
     talk: list[tuple[float, str, str]] = []  # when, what was asked, what came of it
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
@@ -852,8 +874,10 @@ async def _companion(args, cfg: Config) -> int:
     keep = asyncio.create_task(stay_ready())
     try:
         while (task := await asked.get()) is not None:
-            if isinstance(task, Said) and task.casefold().strip(" .!,?") in HALT:
-                continue  # nothing is running
+            if isinstance(task, Said) and (rest := after_stop(task)) is not None:
+                if not rest:
+                    continue  # nothing is running
+                task = Said(rest)
             run = copy(args)
             now = time.monotonic()
             run.before = [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in talk[-4:] if now - t < 1200]
@@ -875,8 +899,11 @@ async def _companion(args, cfg: Config) -> int:
                 word = more.result()
                 if isinstance(word, Said):
                     print(f"heard: {word}")
-                    if word.casefold().strip(" .!,?") in HALT:
+                    if (rest := after_stop(word)) is not None:
                         overlay.on_stop and overlay.on_stop()
+                        if rest:  # "stop, open Notes instead"
+                            await asyncio.wait({job})
+                            asked.put_nowait(Said(rest))
                         continue
                     if state["brain"] is not None:
                         state["brain"].hear(str(word))

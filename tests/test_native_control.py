@@ -1,4 +1,5 @@
 """Acting through accessibility by name, steps planned ahead, and the overlay link."""
+from pathlib import Path
 import asyncio
 import sys
 
@@ -234,3 +235,14 @@ def test_a_page_says_which_choice_is_open_and_only_what_changed():
     now = document(lines, c)
     assert open_choices(now) == [] and changes(before, now) == ["## Color", 'option "Space Black" (chosen)']
     assert changes(before, ["another page"]) is None and changes(now, now) == []
+
+
+def test_a_name_inside_a_longer_one_opens_the_longer_one(monkeypatch):
+    from freefall.act import executor
+
+    apps = [Path(f"/Applications/{n}.app") for n in ("Phone", "iPhone Mirroring", "Notes")]
+    monkeypatch.setattr(executor.Path, "iterdir", lambda self: iter(apps))
+    assert executor.reflex("Open the phone mirroring tab.") == ['open "iPhone Mirroring"']
+    assert executor.reflex("open phone") == ['open "Phone"']
+    assert executor.named_app("open the phone book") is None
+    assert executor.named_app("in Notes write hello") == "Notes"
