@@ -126,3 +126,23 @@ def test_one_request_to_close_closes_one_thing():
 @pytest.mark.parametrize("line,window", [("press cmd+w", "Terminal, root@host"), ("press cmd+q", "Terminal, root@host"), ('close "Terminal"', "Safari, Apple")])
 def test_the_terminal_is_never_closed(line, window):
     assert check(line, task="close the terminal", window=window, answer="change yes") == ("deny", [])
+
+
+@pytest.mark.parametrize("line,page,action", [
+    ('press "Verify you are human"', "", "deny"),
+    ('press "I\u2019m not a robot"', "", "deny"),
+    ("click 300 400", "Performing security verification. Verify you are human", "deny"),
+    ("press space", "Just a moment. Verify you are human", "deny"),
+    ("click 300 400", "How websites verify you are human. " + "A long article. " * 200, "allow"),
+    ('press cmd+l', "Verify you are human", "allow"),
+])
+def test_a_check_for_a_person_is_left_to_the_person(line, page, action):
+    async def ask(messages, timeout):
+        return "look yes"
+
+    guard = SafetyGuard(ask)
+    guard.task, guard.window, guard.page = "find a recipe", "Safari, Just a moment", page
+    gate = SafetyGate(guard, confirm=guard.confirm, live=True)
+    cmd = parse_line(line, width=1000, height=1000, elements=LATE)
+    assert asyncio.run(gate.check(cmd, None, "")).action == action
+    assert ("person" in guard.why) == (action == "deny")

@@ -124,6 +124,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
             doc = document(lines, controls)
         page = "\n".join(doc)
         queue, seen, out, texts, refs = [root], 0, {}, [], {}
+        long_lists = []
         deadline = time.monotonic() + budget_s
         while queue and seen < MAX_NODES and len(out) < MAX_ELEMENTS and time.monotonic() < deadline:
             elem = queue.pop(0)
@@ -131,6 +132,10 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
             role = _attr(AS, elem, "AXRole")
             if role == "AXWebArea" and page:
                 continue  # read as a document
+            if role in ("AXOutline", "AXTable", "AXList") and len(long_lists) < 3:
+                err, n = AS.AXUIElementGetAttributeValueCount(elem, "AXRows" if role != "AXList" else "AXChildren", None)
+                if err == 0 and n > 12:  # more than shows at once: say how many
+                    long_lists.append((str(_attr(AS, elem, "AXDescription") or _attr(AS, elem, "AXTitle") or "list")[:40], int(n)))
             if role == "AXStaticText" and not page and len(texts) < MAX_TEXTS:
                 value = _attr(AS, elem, "AXValue")
                 if isinstance(value, (str, int, float)) and str(value).strip():
@@ -149,18 +154,25 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 if box and not (role == "AXButton" and _attr(AS, elem, "AXSubrole") in WINDOW_BUTTONS):
                     el = {"role": role, "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
                     if off:
-                        el["off"] = True
+                        el["off"] = out_of_view(rect, view)
                     for key, attr in TEXT_ATTRS:
                         v = _attr(AS, elem, attr)
                         if isinstance(v, (str, int, float)) and str(v).strip():
+                            if role == "AXTextArea" and key == "value":
+                                # A text keeps its lines, and its end shows: that is where more gets added.
+                                whole = "\n".join(" ".join(x.split()) for x in str(v).strip().splitlines())
+                                el[key] = whole if len(whole) <= 200 else whole[:90] + " ... " + whole[-100:]
+                                continue
                             el[key] = " ".join(str(v).split())[:200]
                     if not any(k in el for k in ("title", "label", "placeholder")):
                         if role in ROWS:
                             text = _first_text(AS, elem)
                             if text:
                                 el["title"] = text
-                        elif _attr(AS, elem, "AXSubrole") == "AXSearchField":
+                        elif role == "AXTextField" and _attr(AS, elem, "AXSubrole") == "AXSearchField":
                             el["title"] = "Search"
+                    if role == "AXTextField" and _attr(AS, elem, "AXSubrole") == "AXSearchField":
+                        el["role"] = "AXSearchField"  # some are named after the app ("Apple Maps"): say what it is for
                     if _attr(AS, elem, "AXEnabled") is False:
                         el["enabled"] = False
                     out[len(out) + 1] = el
@@ -201,6 +213,14 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
     table.page, table.doc = page, doc
     title = _attr(AS, root, "AXTitle")
     table.title = "".join(c for c in title if c.isprintable())[:80] if isinstance(title, str) else ""
+    if any(el.get("role") in FIELDS for el in out.values()):
+        # Where typing goes now and what is there already, also for a field just out of view.
+        has = _attr(AS, app, "AXFocusedUIElement")
+        if has is not None and _attr(AS, has, "AXRole") in ONE_LINE and _attr(AS, has, "AXSubrole") != "AXSecureTextField":
+            name, value = (_attr(AS, has, a) for a in ("AXTitle", "AXValue"))
+            name = name or _attr(AS, has, "AXDescription") or _attr(AS, has, "AXPlaceholderValue") or ""
+            table.keyboard = (str(name)[:60], value[:80] if isinstance(value, str) else "")
+    table.lists = long_lists
     table.refs = refs  # the live elements behind the numbers, for `LocalElements.act`
     return table
 
@@ -221,6 +241,44 @@ def _sidebar_cell(AS, row):
         if err == 0 and "AXOpen" in (names or []):
             return cell
     return None
+
+
+def out_of_view(r, view) -> str:
+    """Which way something that does not show lies: what to scroll towards."""
+    if r[1] + r[3] / 2 < view[1]:
+        return "above"
+    return "below" if r[1] + r[3] / 2 > view[1] + view[3] else "to the side"
+
+
+def how_far(r, window) -> float | None:
+    """How far down content without a scroll bar is, from where it lies in its window."""
+    hidden = r[3] - (window[1] + window[3] - max(window[1], r[1])) if r[1] > window[1] else r[3] - window[3]
+    gone = window[1] - r[1]
+    return min(1.0, max(0.0, gone / hidden)) if hidden > 1 else None
+
+
+def overflows(r, window) -> bool:
+    """Content taller than the window it is in scrolls, whether or not the app calls it a scroll area."""
+    return window is not None and r[2] > window[2] * 0.35 and r[3] > window[3] + 40
+
+
+def seen_part(r, window) -> float:
+    """How much of `r` shows in the window, in square points."""
+    if window is None:
+        return r[2] * r[3]
+    wide = min(r[0] + r[2], window[0] + window[2]) - max(r[0], window[0])
+    high = min(r[1] + r[3], window[1] + window[3]) - max(r[1], window[1])
+    return max(0.0, wide) * max(0.0, high)
+
+
+def main_pane(panes, window, near=None):
+    """Which of the (element, rect) panes `scroll down` means: the one the hand is over,
+    unless that is only a list at the side; then the one that shows most."""
+    if not panes or window is None:
+        return None
+    over = [p for p in panes if near and p[1][0] <= near[0] <= p[1][0] + p[1][2] and p[1][1] <= near[1] <= p[1][1] + p[1][3]]
+    wide = [p for p in over if seen_part(p[1], window) > 0.35 * window[2] * window[3]]
+    return max(wide or panes, key=lambda p: seen_part(p[1], window))[0]
 
 
 class LocalElements:
@@ -300,6 +358,11 @@ class LocalElements:
                 AS.AXUIElementPerformAction(elem, "AXScrollToVisible")
             if verb != "el_press" or el["role"] in FIELDS:
                 err = AS.AXUIElementSetAttributeValue(elem, "AXFocused", True)
+                if not self._has_keyboard(AS, elem):
+                    # Some apps say yes and do nothing; a press does what a click would.
+                    AS.AXUIElementPerformAction(elem, "AXPress")
+                    if not self._has_keyboard(AS, elem):
+                        return "unsupported"
                 old = _attr(AS, elem, "AXValue")
                 if err == 0 and verb == "el_type" and el["role"] in ONE_LINE and isinstance(old, str) and old:
                     # Typing replaces a one-line field, so a repeated step does no harm.
@@ -408,6 +471,38 @@ class LocalElements:
         except Exception:
             return None
 
+    def _has_keyboard(self, AS, elem, within: float = 0.15) -> bool:
+        """Does the text cursor get to this field? True too when the app does not say."""
+        end = time.monotonic() + within
+        while True:
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.1)
+            e = _attr(AS, app, "AXFocusedUIElement")
+            if e is None or e == elem or _attr(AS, elem, "AXFocused") is True or _attr(AS, e, "AXRole") in FIELDS:
+                return True
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.02)
+
+    def typed_nowhere(self) -> str:
+        """After typing: a field by name when the window has some and none of them had the keyboard."""
+        fields = [element_name(el) for el in self._table.elements.values() if el.get("role") in FIELDS and element_name(el)] if self._table is not None else []
+        if not fields:
+            return ""
+        for _ in range(3):  # a busy app answers late: only a clear no counts
+            try:
+                import ApplicationServices as AS
+
+                app = AS.AXUIElementCreateApplication(self._pid)
+                AS.AXUIElementSetMessagingTimeout(app, 0.2)
+                role = _attr(AS, _attr(AS, app, "AXFocusedUIElement"), "AXRole")
+            except Exception:
+                role = None
+            if role is None or role in FIELDS or role == "AXWebArea":
+                return ""
+            time.sleep(0.04)
+        return fields[0]
+
     def takes_typing(self) -> bool:
         """Something in the front app has a text cursor."""
         try:
@@ -463,14 +558,15 @@ class LocalElements:
                 elem = queue[at]
                 at += 1
                 role = _attr(AS, elem, "AXRole")
-                if role == "AXScrollArea":
+                if role in ("AXScrollArea", "AXGroup"):
                     r = _rect(AS, elem)
-                    if r and r[2] > 40 and r[3] > 40:
+                    if r and r[2] > 40 and r[3] > 40 and (role == "AXScrollArea" or overflows(r, frame)):
                         panes.append((elem, r))
                 if role != "AXWebArea":
                     queue.extend(list(_attr(AS, elem, "AXChildren") or []))
-            under = [p for p in panes if near and p[1][0] <= near[0] <= p[1][0] + p[1][2] and p[1][1] <= near[1] <= p[1][1] + p[1][3]]
-            if panes:
+            pane = main_pane(panes, frame, near)
+            under = [p for p in panes if pane is None and near and p[1][0] <= near[0] <= p[1][0] + p[1][2] and p[1][1] <= near[1] <= p[1][1] + p[1][3]]
+            if panes and pane is None:
                 pane = max(under or panes, key=lambda p: p[1][2] * p[1][3])[0]
         rect = _rect(AS, pane) if pane is not None else frame
         if rect and frame:  # the part of it one can see
@@ -488,6 +584,9 @@ class LocalElements:
 
         def progress() -> float | None:
             v = _attr(AS, bar, "AXValue") if bar is not None else None
+            if v is None and pane is not None and frame is not None and _attr(AS, pane, "AXRole") == "AXGroup":
+                r = _rect(AS, pane)
+                return how_far(r, frame) if r and overflows(r, frame) else None
             return float(v) if v is not None else None
 
         return rect, goal, (lambda: _rect(AS, target) if target is not None else None), progress, (place, span) if bar is not None and span > 1 else None
@@ -553,6 +652,82 @@ class LocalElements:
         if left:
             return f'{len(left)} of {len(found)} windows of "{name}" stayed open: it may be asking something', ""
         return None, f'{name}: {len(found)} window{"s" if len(found) > 1 else ""} closed, nothing of it is left to close'
+
+    def select(self, words: str) -> tuple[str | None, str]:
+        """Select `words` in the text being worked in, so that typing replaces
+        them and delete removes them. (what went wrong or None, a note)."""
+        import ApplicationServices as AS
+
+        app = AS.AXUIElementCreateApplication(self._pid)
+        AS.AXUIElementSetMessagingTimeout(app, 0.4)
+        has = _attr(AS, app, "AXFocusedUIElement")
+        texts = [has] if has is not None and _attr(AS, has, "AXRole") in FIELDS else []
+        if self._table is not None:
+            texts += [r for n, r in getattr(self._table, "refs", {}).items()
+                      if (self._table.get(n) or {}).get("role") in FIELDS and r not in texts]
+        for e in texts:
+            whole = _attr(AS, e, "AXValue")
+            if not isinstance(whole, str):
+                continue
+            at = whole.find(words)
+            at = at if at >= 0 else whole.casefold().find(words.casefold())
+            if at < 0:
+                continue
+            units = lambda t: len(t.encode("utf-16-le")) // 2  # noqa: E731
+            if e != has:
+                AS.AXUIElementSetAttributeValue(e, "AXFocused", True)
+            AS.AXUIElementSetAttributeValue(e, "AXSelectedTextRange", AS.AXValueCreate(AS.kAXValueCFRangeType, (units(whole[:at]), units(words))))
+            end = time.monotonic() + 0.3
+            while str(_attr(AS, e, "AXSelectedText") or "").casefold() != words.casefold():
+                if time.monotonic() > end:
+                    return "this app does not let its text be selected that way: use double-click, shift and the arrow keys", ""
+                time.sleep(0.02)
+            more = whole.casefold().count(words.casefold()) - 1
+            return None, f'Selected the first "{words[:40]}"; it is there {more} more time{"s" if more > 1 else ""}.' if more else ""
+        return f'"{words[:60]}" is not in the text here', ""
+
+    def place(self, name: str, where: str, screen: str = "") -> tuple[str | None, str]:
+        """Put an app's front window on a half of a screen, all of it or its middle."""
+        import AppKit
+        import ApplicationServices as AS
+        import Quartz as Q
+
+        want = name.strip().casefold().removesuffix(".app")
+        own = os.getpid()
+        found = None
+        info = [w for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListExcludeDesktopElements, Q.kCGNullWindowID) or []
+                if w.get("kCGWindowLayer") == 0 and int(w["kCGWindowOwnerPID"]) != own]
+        for pid, called in {int(w["kCGWindowOwnerPID"]): str(w.get("kCGWindowOwnerName") or "") for w in info}.items():
+            if called.casefold() != want:
+                continue
+            app = AS.AXUIElementCreateApplication(pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.4)
+            found = _attr(AS, app, "AXMainWindow") or next(iter(_attr(AS, app, "AXWindows") or []), None)
+        if found is None:
+            return f'no open window of "{name}"', ""
+        screens = list(AppKit.NSScreen.screens())
+        top = screens[0].frame().size.height  # AppKit counts from the bottom of the main screen
+        areas = []
+        for s in screens:
+            f, v = s.frame(), s.visibleFrame()
+            areas.append(((f.origin.x, top - f.origin.y - f.size.height, f.size.width, f.size.height),
+                          (v.origin.x, top - v.origin.y - v.size.height, v.size.width, v.size.height)))
+        x, y, w, h = _rect(AS, found) or (0, 0, 800, 600)
+        now = next((i for i, (f, _) in enumerate(areas) if f[0] <= x + w / 2 < f[0] + f[2] and f[1] <= y + h / 2 < f[1] + f[3]), 0)
+        i = 0 if screen == "main" else min(1, len(areas) - 1) if screen == "second" else (now + 1) % len(areas) if screen == "other" else now
+        ax, ay, aw, ah = areas[i][1]
+        new = {"left": (ax, ay, aw / 2, ah), "right": (ax + aw / 2, ay, aw / 2, ah), "top": (ax, ay, aw, ah / 2), "bottom": (ax, ay + ah / 2, aw, ah / 2),
+               "full": (ax, ay, aw, ah), "center": (ax + (aw - min(w, aw)) / 2, ay + (ah - min(h, ah)) / 2, min(w, aw), min(h, ah))}[where]
+        for _ in range(2):  # the size may be cut to the old screen until the window has moved
+            AS.AXUIElementSetAttributeValue(found, "AXPosition", AS.AXValueCreate(AS.kAXValueCGPointType, Q.CGPointMake(new[0], new[1])))
+            AS.AXUIElementSetAttributeValue(found, "AXSize", AS.AXValueCreate(AS.kAXValueCGSizeType, Q.CGSizeMake(new[2], new[3])))
+        AS.AXUIElementPerformAction(found, "AXRaise")
+        time.sleep(0.1)
+        got = _rect(AS, found)
+        if got is None or abs(got[0] - new[0]) > 30 or abs(got[1] - new[1]) > 30:
+            return f"{name} did not let its window be moved there", ""
+        short = got[2] < new[2] - 30 or got[3] < new[3] - 30
+        return None, f"{name} is in place: {where}" + (", as large as it lets itself be" if short else "") + "."
 
     def menu(self, path: str) -> str | None:
         """Press a menu bar command of the app this reply works in: "File > New".

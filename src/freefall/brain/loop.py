@@ -20,6 +20,7 @@ from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from ..capture.clip import sample_window
+from ..elements import FIELDS
 from ..commands import (
     MARK_VERBS,
     GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name, element_role,
@@ -34,7 +35,7 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
-from .prompt import NATIVE_PROMPT, build_context, native_context, system_prompt
+from .prompt import NATIVE_PROMPT, build_context, native_context, system_prompt, tally, the_time
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
@@ -43,7 +44,7 @@ MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop write
 
 from ..act.webpage import changes, open_choices  # noqa: E402
 
-PAGE_CHARS = 24000  # of a web page's text per turn, about a second to read; scrolling down brings the next part
+PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
 
 
 @dataclass
@@ -64,6 +65,7 @@ class BrainConfig:
     text_turns: bool = False  # skip the picture when the app's accessibility list says enough (video input)
     done_needs_look: bool = False  # hold a done written in the same reply as an action until the model has seen the result
     settle_quiet_s: float = 0.0  # after the screen reacts, wait until it has been still this long (bounded)
+    settle_most_s: float = 1.0  # and no longer than this: some pages never stop moving
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -147,6 +149,25 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+def glimpse_of(frame: Frame) -> bytes:
+    """The view as 32 by 32 greys: enough to tell that something moved (about 3 ms)."""
+    try:
+        import io
+
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(frame.jpeg))
+        im.draft("L", (128, 128))
+        return im.convert("L").resize((32, 32)).tobytes()
+    except Exception:
+        return b""
+
+
+def differs(a: bytes, b: bytes, by: int = 10, cells: int = 4) -> bool:
+    """Did more than a cursor or a clock change between two glimpses?"""
+    return len(a) != len(b) or sum(abs(x - y) > by for x, y in zip(a, b)) >= cells
+
+
 class Brain:
     def __init__(
         self,
@@ -219,6 +240,15 @@ class Brain:
         self._spoke = False  # the user said something during this task that no turn has seen
         self._hears = 0  # how much of the transcript the model has been told
         self._steps_before: list[str] = []
+        self.opening = self.reopen = None  # session: what a new conversation starts with, once; and give it again
+        self._glimpse = b""  # the last turn's view, very small
+        self._tried_at: dict = {}
+        self._acted_last = False  # the turn before ran steps
+        self._searched = ""  # typed in a search field this turn
+        self._verbs_before: set = set()  # and which
+        self._asked_look = False  # it wrote `inspect` for the whole view
+        self.quiet_until = 0.0  # no reading ahead before this (monotonic)
+        self._reading = False  # `attend` is having the server read the screen
         self._look = True  # this turn came with a picture
         self._wants_look = False  # it asked for one and did nothing else
         self._hard = 0  # turns in a row in which something did not work
@@ -278,6 +308,63 @@ class Brain:
         self.transcript.append(text)
         self._spoke = True
         self.interrupt("user spoke")
+
+    def begin(self) -> None:
+        """A new request in the same conversation: what belonged to the last
+        one goes, what the model has been shown stays."""
+        self.confirmed, self.feedback, self.hints, self.timings = [], [], [], []
+        self.transcript, self.said, self.closed, self.extra_images = [], [], [], []
+        self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
+        self._hears = self._told = self._repeats = self._refusals = 0
+        self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
+        self._tried, self._steps_before = {}, []
+        if self.guard is not None:
+            self.guard.closed, self.guard.typed = [], ""
+        self.interrupted.clear()
+        self.killswitch.reset()
+
+    async def attend(self) -> None:
+        """Between requests: read what is in front as it changes, so that only
+        the user's words are new when they come. One picture a second at most."""
+        p = self.provider
+        if not hasattr(p, "read_ahead"):
+            return
+        seen, parts = None, 0
+        while True:
+            await asyncio.sleep(0.05)
+            f = self.ring.newest()
+            if f is None or time.monotonic() < self.quiet_until and seen is not None:
+                continue  # the user is talking: their words must not wait behind another look
+            now, changed = self.clock.now(), getattr(self.ring, "last_changed_t", None) or f.t
+            at = (f.meta.get("focus_pid"), f.width, f.height)
+            if seen is not None and at == seen[0] and (changed <= seen[1] or now - seen[2] < 1.0):
+                continue
+            if now - changed < 0.12 and (seen is None or now - seen[2] < 2.0):
+                continue  # still changing
+            if parts >= 5 or len(p._turns) >= 2 * getattr(p, "video_history", 16):
+                p.forget_ahead()  # a screen that keeps moving: only its latest state matters
+                self._listed, self._pages, parts = None, ([], 0), 0
+            table = await self.elements.wait_for(f.seq, f.width, f.height)
+            listed, pages = self._listed, self._pages
+            title = getattr(table, "title", "")
+            opening = self.opening() if self.opening else []
+            lines = opening + [f"On screen now: {f.meta.get('focus') or 'unknown app'}" + (f", titled {quote(title)}" if title else "")]
+            lines += self._element_lines(table, False) or ["(no controls listed: work from the picture)"]
+            lines += [x for x in [self._page_part(table), await asyncio.to_thread(self.desk) if self.desk else ""] if x]
+            if seen is not None and at == seen[0] and not opening and (self._listed, self._pages[0]) == (listed, pages[0]) and now - seen[2] < 5.0:
+                continue  # only pixels move (an advert, a video): a look every few seconds will do
+            self._reading = True
+            got = await p.read_ahead("\n".join(lines), [f])
+            self._reading = False
+            if got:
+                parts += 1
+                self._seen_view = at
+                self.print(f"read ahead in {p.observe_ms:.0f} ms")
+            else:
+                self._listed, self._pages = listed, pages
+                if opening and self.reopen:
+                    self.reopen()
+            seen = (at, changed, self.clock.now())
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -434,8 +521,12 @@ class Brain:
             if self.overlay:
                 self.overlay.say(cmd.args["text"])
         elif cmd.verb == "inspect" and self.cfg.text_turns and cmd.args.get("w", 0) * cmd.args.get("h", 0) >= 0.8 * frame.width * frame.height:
-            self._wants_look = True
-            self._seen_view = None  # all of the view: the next turn's own picture is that
+            # After an action it asks to see the result, which the next turn shows
+            # anyway; the picture (about a second) comes when the list is not enough.
+            self._asked_look = True
+            if not self._turn_mutated:
+                self._wants_look = True
+                self._seen_view = None  # all of the view: the next turn's own picture is that
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
         elif cmd.verb == "done" and self._batch_failed:
@@ -475,7 +566,7 @@ class Brain:
             if "not confirmed" in verdict.reason:
                 self._refusals += 1
                 self.feedback.append(
-                    f"The safety check blocked {cmd.as_written}: it is not yours to do. Do not try it another way. Go on without "
+                    f"The safety check blocked {cmd.as_written}: {getattr(self.guard, 'why', '') or 'it is not yours to do'}. Do not try it another way. Go on without "
                     "it, or finish with done and tell the user which step is left for them.")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
@@ -498,7 +589,7 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
-        if res.note:
+        if res.note and res.note not in self.feedback:
             self.feedback.append(res.note)
         if res.error is None and not self.cfg.dry_run and self.cfg.text_turns and shuts(cmd):
             # Said out loud: the next turn shows another tab or window, which looks just like one still to close.
@@ -764,6 +855,15 @@ class Brain:
         return "\n".join(out)
 
     def _element_lines(self, table, look: bool) -> list[str] | None:
+        lines = self._control_lines(table, look)
+        if lines and getattr(table, "lists", None):
+            lines = lines + ["(rows in all, shown or not: " + ", ".join(f"{quote(n)} {c}" for n, c in table.lists) + ")"]
+        if lines and getattr(table, "keyboard", None):
+            name, holds = table.keyboard
+            lines = lines + [f'(the keyboard is in the field {quote(name)}, which ' + (f"holds {quote(holds)})" if holds else "is empty)")]
+        return lines
+
+    def _control_lines(self, table, look: bool) -> list[str] | None:
         """The element list for this turn. On a turn without a picture the
         model still has the last list in its conversation, so when the same
         controls are there only what changed is sent."""
@@ -814,7 +914,11 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         self._acted_unseen = False  # this turn reads the screen as it is now
-        if self.cfg.text_turns and hasattr(self.elements, "page_ready"):
+        ahead_seq = getattr(self.provider, "_pending_seq", 0) if getattr(self.provider, "_pending", None) else 0
+        # The user has just spoken into a running task: their words go out at once, with what
+        # the model knows of the screen. Reading a page first would make them wait seconds.
+        words_first = self.cfg.text_turns and turn > 1 and self._hears < len(self.transcript) and self._listed is not None
+        if self.cfg.text_turns and hasattr(self.elements, "page_ready") and not ahead_seq and not words_first:
             await self.elements.page_ready()
         wanted = getattr(self.provider, "frames_wanted", 0)
         if wanted:
@@ -831,9 +935,26 @@ class Brain:
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
         trouble = any(w in x for x in self.feedback for w in ("rejected", "failed", "Nothing changed", "same steps", "did not move", "blocked"))
-        if self._hears < len(self.transcript) or trouble and not getattr(table, "page", ""):
+        if not words_first and self._hears < len(self.transcript) or trouble and not getattr(table, "page", ""):
             self._wants_look = True  # the user talks about what is there, or it did not go as the list had it: see for yourself
+        glimpse = glimpse_of(frame) if self.cfg.text_turns else b""
+        if turn > 1 and (self._asked_look or self._acted_last) and table is not None and self._shown is not None and not words_first:
+            # What its steps did. Where the texts tell, they do; where only the picture
+            # changed (a game, a map, a forecast drawn as a chart), it gets the picture.
+            if table.state_text(limit=200) + "\n" + table.page == self._shown.split("\n\n\n")[0] and (self._asked_look or differs(glimpse, self._glimpse)):
+                self._wants_look = True
+        if turn > 1 and not words_first and {"glide", "scroll"} & self._verbs_before and not getattr(table, "page", ""):
+            self._wants_look = True  # one scrolls to see: drawn content is in no list
+        self._asked_look = False
+        self._glimpse = glimpse
         look = not self._skip_pixels(frame, table)
+        read = bool(ahead_seq) and (getattr(self.ring, "last_changed_t", None) or 0) <= next((f.t for f in self.ring.latest(64) if f.seq == ahead_seq), -1)
+        if read:
+            look = False  # it has just been shown exactly this
+        if words_first and table is not None and (table.page or sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText") >= 4):
+            look = False
+        else:
+            words_first = False
         self._wants_look = False
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -848,25 +969,29 @@ class Brain:
             if menus and (menus != self._menus or turn == 1):
                 self._menus = menus
                 self.feedback.append(f"This window names few controls; its menu commands work with press, surer than a click: {menus}")
-        self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n".join(self._notes())
+        self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n\n\n" + "\n".join(self._notes())
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
-        self._look = look or not native
+        self._look = look or bool(ahead_seq) or not native
         if native:
             title = getattr(table, "title", "")
             context = native_context(
                 task=self.task, latest=self.transcript[-3:], turn=turn, last_turn=bool(self.cfg.max_turns) and turn >= self.cfg.max_turns,
-                notes=self._recap(), page=self._page_part(table),
+                notes=self._recap(), page=self._page_part(table) if not words_first else "(what is new on the page comes with the next turn)" if table.page else "",
                 window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
                 feedback=self.feedback, hints=self.before + self.hints, held=self.executor.held.describe(), transcript=self._new_words(),
+                done=tally(self.confirmed) if turn > 2 else "",
             )
             self._told = len(self.confirmed)
             if self.guard is not None:
+                self.guard.page = getattr(table, "page", "") or ""
                 self.guard.task, self.guard.window = " / ".join([self.task, *self.transcript[-2:]]) + self._before_that(), f"{frame.meta.get('focus') or ''}, {title}"
+            if read and turn == 1 and not self.hints and not self.feedback:
+                context = f"The user says: {self.task}\n{the_time()}"  # everything else it has just read
         else:
             context = self._long_context(frame, turn, table, look, cursor_px)
         self.feedback = []
-        if native and self.desk and (turn == 1 or self._fresh_words):
+        if native and self.desk and not ahead_seq and (turn == 1 or self._fresh_words):
             context += "\n" + await asyncio.to_thread(self.desk)
         if native and self.executor.pace != "normal":
             context += f"\nPace: {self.executor.pace}."
@@ -891,7 +1016,8 @@ class Brain:
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
-        n_cmds = 0
+        n_cmds = same = 0
+        last_raw = ""
         watchers: list[asyncio.Task] = []
 
         async def dispatcher() -> None:
@@ -920,13 +1046,10 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        think = native and hasattr(self.provider, "reasoning_effort") and (
-            self.executor.pace == "careful" or self.executor.pace == "normal" and (trouble or turn == 1 and len(self.task.split()) > 12))
-        if native and hasattr(self.provider, "reasoning_effort"):
-            # A moment's thought where it pays: before a long request, and when something did not work.
-            self._effort = getattr(self, "_effort", self.provider.reasoning_effort)
-            self.provider.reasoning_effort = "low" if think else self._effort
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens + (1200 if think else 0))
+        # Reasoning effort stays what it was set to: another value is another prompt to a local
+        # server, which then reads the whole conversation again (measured: 1.9 s for 2,300 tokens,
+        # and it grows with every turn). The model thinks in `think` lines where it needs to.
+        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -937,7 +1060,7 @@ class Brain:
         done_taken_back: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued
+            nonlocal n_cmds, done_queued, same, last_raw
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -966,6 +1089,15 @@ class Brain:
                             f"Your reply was cut: only its first {MAX_STEPS} steps ran. Read what the window shows now and "
                             "count what is still missing, or use a shorter way.")
                     continue
+                same = same + 1 if p.raw == last_raw else 1
+                last_raw = p.raw
+                combo = p.verb == "press" and bool({"cmd", "ctrl"} & set(p.args.get("keys") or ()))
+                if self.cfg.text_turns and same > (4 if combo else 12 if p.verb == "el_press" else MAX_STEPS):  # the same step over and over: nobody has looked at what it does
+                    if not over:
+                        over.append(p.raw)
+                        self.print(f"reply cut: {p.raw} again and again")
+                        self.feedback.append(f"Your reply was cut after {p.raw} {same - 1} times in a row. See what it did before going on.")
+                    continue
                 n_cmds += 1
                 t = ActionTiming(
                     turn=turn,
@@ -981,6 +1113,10 @@ class Brain:
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 if self.guard is not None and p.verb == "open":
                     self.guard.window += f", then {p.args['text']}"  # later lines of this reply may act there
+                if self.guard is not None and p.verb in MUTATING:
+                    self.guard.selected = p.args["text"] if p.verb == "select" else self.guard.selected if p.verb == "press" else ""
+                if p.verb == "el_type" and (p.args.get("element") or {}).get("role") == "AXSearchField":
+                    self._searched = p.args["text"]
                 if self.guard is not None and p.verb in ("type", "el_type"):
                     self.guard.typed = p.args["text"]
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
@@ -1042,6 +1178,7 @@ class Brain:
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
+            cached=getattr(self.provider, "cached_tokens", None),
         )
         reply = "\n".join(line.strip() for line in "".join(text_parts).splitlines() if line.strip())
         steps = [line for line in reply.splitlines() if line.startswith(("press ", "click ", "scroll "))]
@@ -1051,7 +1188,10 @@ class Brain:
         self._steps_before = steps
         view = (reply, getattr(self.table, "title", ""), tuple(self._listed or ()), hash("\n".join(self._pages[0])))
         self._tried[view] = self._tried.get(view, 0) + 1
-        self._repeats = self._tried[view] - 1 if reply else 0
+        # The same words on a picture that has moved on is not repeating itself, up to a point.
+        moved = differs(self._glimpse, self._tried_at.get(view, b"")) if view in self._tried_at else False
+        self._tried_at[view] = self._glimpse
+        self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > 8) else 0
         if self.cfg.text_turns and self._repeats and not self.cfg.dry_run:
             self.feedback.append(
                 "Those are the same steps as before, on the same screen, and it looks the same again."
@@ -1136,12 +1276,32 @@ class Brain:
             if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait", "pace"}:
                 self.feedback.append("Nothing changed on screen after your last steps.")
             if first is not None and quiet > 0:
-                deadline = self.clock.now() + 1.0
-                while self.clock.now() < deadline and not self.killswitch.stopped:
+                deadline = self.clock.now() + self.cfg.settle_most_s
+                while self.clock.now() < deadline and not self.killswitch.stopped and not self._spoke:
                     last = getattr(self.ring, "last_changed_t", None) or first.t
                     if self.clock.now() - last >= quiet:
                         break
                     await asyncio.sleep(0.02)
+            if self._searched and not self._spoke:
+                await self._results(self._searched)
+            self._searched = ""
+
+    async def _results(self, words: str, within: float = 1.2) -> None:
+        """After typing in an app's search field: wait for the matches for all of it. What is
+        listed first are often those for its first letter. Done when what was typed is in
+        the list and the list stands still, or after `within` seconds."""
+        want, before = words.casefold().split(), None
+        deadline = self.clock.now() + within
+        while want and self.clock.now() < deadline and not self._spoke and not self.killswitch.stopped:
+            frame = self.ring.newest()
+            table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if frame is not None and self.elements else None
+            if table is None or table.page:
+                return
+            names = [element_name(el).casefold() for el in table.elements.values() if el.get("role") not in FIELDS]
+            if names == before and any(w in n for n in names for w in want):
+                return
+            before = names
+            await asyncio.sleep(0.06)
 
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
@@ -1310,6 +1470,7 @@ class Brain:
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
+            self._acted_last, self._verbs_before = self._turn_mutated, set(self._turn_verbs)
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()

@@ -16,6 +16,20 @@ from pathlib import Path
 from typing import Callable
 
 
+class Said(str):
+    """Words from a call, not typed ones. `other`: what a short one may also have been."""
+
+    other: tuple[str, ...] = ()
+
+    def __new__(cls, text: str, other=()):
+        s = super().__new__(cls, text)
+        s.other = tuple(other) or tuple(getattr(text, "other", ()))
+        return s
+
+    def full(self) -> str:
+        return f"{self} (or: {' / '.join(self.other)})" if self.other else str(self)
+
+
 def client_path() -> Path | None:
     p = Path(__file__).resolve().parents[2] / "app" / "build" / "freefall-client"
     return p if p.is_file() else None
@@ -61,7 +75,8 @@ class Overlay:
                     pass
             elif word == "said" and self.on_said:
                 try:
-                    self.on_said(str(json.loads(line[5:])[0]))
+                    text, *other = str(json.loads(line[5:])[0]).split("\x1f")
+                    self.on_said(Said(text, other))
                 except (ValueError, IndexError):
                     pass
             elif word == "hearing" and self.on_hearing:

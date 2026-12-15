@@ -314,6 +314,19 @@ class Executor:
             res.error, res.note = await asyncio.to_thread(self.local_elements.close, cmd.args["text"])
             res.injected = res.error is None
             return res
+        if cmd.verb in {"select", "place"} and self.live:
+            if self.local_elements is None or not hasattr(self.local_elements, cmd.verb):
+                res.error = f"{cmd.verb} needs accessibility"
+                return res
+            behind = 0.08 - (time.monotonic() - self._keys_t)
+            if behind > 0:
+                await asyncio.sleep(behind)  # keys still on their way to the app
+            do = getattr(self.local_elements, cmd.verb)
+            args = (cmd.args["text"],) if cmd.verb == "select" else (cmd.args["text"], cmd.args["where"], cmd.args["screen"])
+            res.posted_t = self.clock.now()
+            res.error, res.note = await asyncio.to_thread(do, *args)
+            res.injected = res.error is None
+            return res
         if cmd.verb == "glide":
             return await self._glide(cmd, frame, res)
         if cmd.verb == "pace":
@@ -331,7 +344,13 @@ class Executor:
                 await asyncio.sleep(0.03)
         meant = getattr(self.local_elements, "_pid", None)
         if self.live and meant and cmd.verb in {"type", "press", "hold"}:
-            await asyncio.to_thread(keyboard_to, meant)
+            mine = await asyncio.to_thread(keyboard_to, meant)
+            if mine is False:
+                await asyncio.sleep(0.15)  # it may be on its way to the front
+                mine = await asyncio.to_thread(keyboard_to, meant)
+            if mine is False:
+                res.error = "another app has come to the front and would have got these keys, so nothing was pressed; look again"
+                return res
         if self.live and cmd.verb == "press" and set(cmd.args.get("keys") or ()) in ({"cmd", "q"}, {"cmd", "w"}):
             # These go to whatever has the keyboard now, which can be another app than the one seen.
             now = await asyncio.to_thread(active_pid)
@@ -376,6 +395,10 @@ class Executor:
             self._keys_t = time.monotonic()
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
+        if res.injected and cmd.verb == "type" and len(cmd.args["text"]) > 1 and hasattr(self.local_elements, "typed_nowhere"):
+            field = await asyncio.to_thread(self.local_elements.typed_nowhere)
+            if field:
+                res.note = f'No text field had the keyboard when you typed, so the words may have gone nowhere. This window has the field "{field[:60]}": type in "{field[:60]}" "..." puts them there.'
         if leaving and res.error is None:
             res.note = await self._gone(leaving)
         return res
@@ -437,11 +460,12 @@ class Executor:
             res.error = f'"{find}" is not in this window; use words exactly as the page has them'
             return res
         x, y, w, h = pane
-        px, py = self._hand[:2]
+        px, py = hand = self._hand[:2]
+        main = x + w * random.uniform(0.58, 0.7), y + h * random.uniform(0.45, 0.6)
         if a["way"] != "to" and goal and x <= goal[0] + goal[2] / 2 <= x + w and y <= goal[1] + goal[3] / 2 <= y + h:
             px, py = goal[0] + goal[2] / 2, goal[1] + goal[3] / 2  # over the thing itself: a gallery, a list
-        elif not (x + 8 < px < x + w - 24 and y + 60 < py < y + h - 24):
-            px, py = x + w * random.uniform(0.55, 0.7), y + h * random.uniform(0.45, 0.6)
+        elif not (x + w * 0.35 < px < x + w - 24 and y + 60 < py < y + h - 24):
+            px, py = main  # not where a list at the side was just pressed: what there is to read is in the middle
         await self._reach(px, py, click=False)
         before = await asyncio.to_thread(progress)
         if a["way"] == "to":
@@ -458,13 +482,42 @@ class Executor:
             sign = 1 if a["way"] in ("down", "right") else -1
             side = a["way"] in ("left", "right")
             far = sign * (a["px"] or (w if side else h) * 0.8)
+            seen = self._view()
             await self._roll(res, px, py, far if side else 0, 0 if side else far, bar, progress)
             await asyncio.sleep(0.05)
+            if before is None and not goal and res.error is None and not await self._moved(seen):
+                # No scroll bar to ask and the picture stands still: perhaps the other pane.
+                for px, py in (p for p in (main, hand, (x + w * 0.15, y + h * 0.5)) if abs(p[0] - px) > 40 and x < p[0] < x + w and y < p[1] < y + h):
+                    await self._reach(px, py, click=False)
+                    await self._roll(res, px, py, far if side else 0, 0 if side else far, bar, progress)
+                    if await self._moved(seen):
+                        break
+                else:
+                    res.note = f"{cmd.as_written}: nothing moved, this is all there is in that direction"
         now = await asyncio.to_thread(progress)
         if now is not None and a["way"] not in ("left", "right"):
             res.note = f"{cmd.as_written}: now {now:.0%} down" + (", it did not move" if before is not None and abs(now - before) < 0.001 else "")
         res.posted_t, res.injected = self.clock.now(), res.error is None
         return res
+
+    def _view(self) -> bytes:
+        from ..brain.loop import glimpse_of
+
+        f = self.local_elements._latest() if hasattr(self.local_elements, "_latest") else None
+        return glimpse_of(f) if f is not None else b""
+
+    async def _moved(self, seen: bytes, within: float = 0.35) -> bool:
+        """Has the picture changed since `seen`? Yes too when there is none to ask."""
+        from ..brain.loop import differs
+
+        end = time.monotonic() + within
+        while seen:
+            if differs(seen, await asyncio.to_thread(self._view), by=6):
+                return True
+            if time.monotonic() > end:
+                return False
+            await asyncio.sleep(0.04)
+        return True
 
     async def _roll(self, res: ExecResult, x: float, y: float, dx: float, dy: float, bar=None, progress=None) -> None:
         """One flick: quick off, slow to rest."""

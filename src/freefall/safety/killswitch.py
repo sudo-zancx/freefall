@@ -25,6 +25,12 @@ class KillSwitch:
             self.reason = reason
             self._stopped.set()
 
+    def reset(self) -> None:
+        """A new request after a stop: the next one starts with a clean slate."""
+        self.reason = None
+        self._last_esc = None
+        self._stopped.clear()
+
     @property
     def stopped(self) -> bool:
         return self._stopped.is_set()

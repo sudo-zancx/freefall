@@ -50,10 +50,11 @@ def active_pid() -> int | None:
         return None
 
 
-def keyboard_to(pid: int) -> None:
+def keyboard_to(pid: int) -> bool:
     """Give the keyboard to the app whose window is worked in, when the app that
     has it shows no window at all. Closing an app's last window leaves it so,
-    and keys would go to it unseen. Spotlight and the like keep the keyboard."""
+    and keys would go to it unseen. Spotlight and the like keep the keyboard.
+    False when another app with a window of its own has it: keys would go there."""
     try:
         import AppKit
         import ApplicationServices as AS
@@ -61,19 +62,20 @@ def keyboard_to(pid: int) -> None:
 
         now = active_pid()
         if not now or now == pid:
-            return
+            return True
         app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(now)
         if app is None or app.activationPolicy() != 0:
-            return
+            return True
         for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []:
             if int(w["kCGWindowOwnerPID"]) == now and float(w.get("kCGWindowAlpha", 1.0)) > 0.05:
-                return
+                return False
         AS.AXUIElementSetAttributeValue(AS.AXUIElementCreateApplication(pid), "AXFrontmost", True)
         end = time.monotonic() + 0.5
         while active_pid() != pid and time.monotonic() < end:
             time.sleep(0.01)
     except Exception:
         pass
+    return True
 
 
 def front_window(display: DisplayGeometry) -> tuple | None:

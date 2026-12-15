@@ -40,6 +40,9 @@ SHELLS = re.compile(r"\b(terminal|iterm2?|warp|ghostty|console|kitty|alacritty)\
 # Return sends or runs what was typed here.
 SENDING_APPS = re.compile(r"\b(messages|mail|outlook|slack|discord|whatsapp|telegram|teams|signal|messenger|gmail|"
                           r"terminal|iterm2?|warp|ghostty|console)\b", re.I)
+# A page asking whether a person is there: that answer is the user's, never an assistant's.
+HUMAN = re.compile(r"\b(verify(ing)?\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|i\s*(am|[\u2019']m)\s+not\s+a\s+robot|are\s+you\s+a\s+(robot|human)|"
+                   r"confirm\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|re?captcha|hcaptcha|performing\s+security\s+verification|press\s+(and|&)\s+hold)\b", re.I)
 RULES = """You label one step that an assistant wants to take on its user's Mac. Answer with two words: KIND ASKED
 
 KIND is what the step does if it is carried out:
@@ -150,6 +153,9 @@ class SafetyGuard:
     name = "guard"
 
     def __init__(self, ask, printer=None, timeout_s: float = 4.0):
+        self.selected = ""  # words the step before selected
+        self.page = ""  # the text of the web page in front
+        self.why = ""  # why the last step was blocked, when a rule did it
         self.ask = ask  # async (messages, timeout) -> the model's answer
         self.print = printer or (lambda text: None)
         self.timeout_s = timeout_s
@@ -173,12 +179,21 @@ class SafetyGuard:
         """Return in a chat, mail or terminal window; any press in the Phone app."""
         if SHELLS.search(self.window) and cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ()):
             return True  # every key counts in a terminal: up brings back an old command
-        if quits(cmd) or cmd.verb == "close" or shuts(cmd):
+        if quits(cmd) or cmd.verb == "close" or shuts(cmd) or self.human_check(cmd):
             return True
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
                 and bool(SENDING_APPS.search(self.window)))
+
+    def human_check(self, cmd: Command) -> bool:
+        """Would this step answer a page that asks whether a person is there?"""
+        el = cmd.args.get("element") or {}
+        if HUMAN.search(element_name(el) if el else ""):
+            return True
+        wall = len(self.page) < 2000 and HUMAN.search(self.page)  # the whole page is the check, not an article about them
+        keys = set(cmd.args.get("keys", ()))
+        return bool(wall) and (bool(el.get("page")) or cmd.verb in ("click", "double", "hold", "drag") or cmd.verb == "press" and bool(keys & {"space", "return", "enter"}))
 
     async def ready(self) -> None:
         """Have the server read the rules before the first step needs them."""
@@ -190,6 +205,8 @@ class SafetyGuard:
     def _never(self, cmd: Command, step: str) -> str:
         """What no answer of the model can allow."""
         el = cmd.args.get("element") or {}
+        if self.human_check(cmd):
+            return "this asks whether a person is there, which only the user may answer: use another site, or say that they have to do it"
         if cmd.verb in ("type", "el_type") and SECRET.search(step) or cmd.verb == "el_type" and "Secure" in str(el.get("subrole", "")):
             return "passwords are the user's to type"
         if SHELLS.search(self.window) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ())):
@@ -203,6 +220,7 @@ class SafetyGuard:
         return ""
 
     async def confirm(self, cmd: Command, verdict) -> bool:
+        self.why = ""
         step = step_text(cmd)
         if quits(cmd):
             app = self.window.split(",")[0].strip()
@@ -216,9 +234,11 @@ class SafetyGuard:
                 return True  # named by the user
             if self.closed and cmd.verb != "close":
                 step += f' (closed for this request already: {"; ".join(self.closed[-4:])})'
+        if self.selected and cmd.verb == "press" and {"delete", "backspace"} & set(cmd.args.get("keys", ())):
+            step = f'remove the words "{self.selected[:200]}" from the text being edited'
         if self.typed and self.sends(cmd):
             step += f' after typing "{self.typed[-200:]}"'
-        why = self._never(cmd, step)
+        why = self.why = self._never(cmd, step)
         if why:
             self.print(f"  safety: blocked ({why}): {step}")
             return False

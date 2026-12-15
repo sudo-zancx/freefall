@@ -60,6 +60,8 @@ class ElementTable:
     late: bool = False
     doc: list[str] = field(default_factory=list)  # the web page, line by line, with its controls
     page: str = ""  # all the text of the web page in the window
+    lists: list[tuple[str, int]] = field(default_factory=list)  # long lists: name, rows in all
+    keyboard: tuple[str, str] | None = None  # the one-line field typing goes to: its name and what it holds
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -84,6 +86,9 @@ class ElementTable:
             # On a web page names run on into descriptions ("M5 Max chip Our most
             # powerful ..."): the beginning is enough where only one fits.
             hits = [n for n, el in self.elements.items() if el.get("page") and same(element_name(el)).startswith(want)]
+            if not hits:  # "New Game" for "N or R New Game": whole words, and only when one control has them
+                near = [n for n, el in self.elements.items() if el.get("role") != "AXStaticText" and f" {want} " in f" {same(element_name(el))} "]
+                hits = near if len(near) == 1 else []
             first = [n for n in hits if self.elements[n].get("role") in ("AXRadioButton", "AXCheckBox")]
             hits = first if len(first) == 1 else hits
         fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]
@@ -120,7 +125,7 @@ class ElementTable:
             if el.get("enabled") is False:
                 line += " (disabled)"
             if el.get("off"):
-                line = line.split(" @")[0] + " (below; press works)"
+                line = line.split(" @")[0] + f" ({el['off'] if isinstance(el['off'], str) else 'out of view'}; press works)"
             out.append(line)
         return out
 

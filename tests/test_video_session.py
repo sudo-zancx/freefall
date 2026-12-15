@@ -155,7 +155,7 @@ def test_attached_crops_stay_images_beside_the_clip(server):
     crop = frame(0, (64, 64))  # seq 0: not from the capture ring
     run(video_provider(), [frame(1), crop])
     kinds = [part["type"] for part in seen[0]["messages"][1]["content"]]
-    assert kinds == ["text", "image_url", "video_url"]
+    assert kinds == ["text", "image_url", "image_url"]  # a still screen goes as one picture, not a clip
 
 
 def test_image_mode_is_unchanged(server):
@@ -267,9 +267,9 @@ def test_a_change_after_the_read_ahead_adds_a_clip_and_reads_are_capped(live):
 
     asyncio.run(go())
     reads = [b for b in seen if not b["stream"]]
-    assert [kinds(b) for b in reads] == [["video_url"], ["video_url"] * 2, ["video_url"] * 3]
+    assert [kinds(b) for b in reads] == [["image_url"], ["image_url"] * 2, ["image_url"] * 3]
     assert reads[2]["messages"][-1]["content"][:2] == reads[1]["messages"][-1]["content"]  # each read extends the last
-    assert kinds(seen[-1]) == ["video_url"] * 4 + ["text"]  # three read ahead, one for the change since
+    assert kinds(seen[-1]) == ["image_url"] * 3 + ["video_url", "text"]  # three read ahead, one for the change since
 
 
 def test_a_failed_read_ahead_costs_nothing(live):
@@ -283,7 +283,7 @@ def test_a_failed_read_ahead_costs_nothing(live):
         [c async for c in p.stream([Message("system", "sys"), Message("user", "two")], images=[frame(2)])]
 
     asyncio.run(go())
-    assert kinds(seen[-1]) == ["text", "video_url"] and p.read_ahead_used == 0
+    assert kinds(seen[-1]) == ["text", "image_url"] and p.read_ahead_used == 0
 
 
 def test_screenshot_mode_never_reads_ahead(live):
@@ -328,7 +328,7 @@ def test_a_dry_run_through_the_loop_clicks_where_the_model_pointed(live):
     result = asyncio.run(brain.run("press the button"))
     assert result.status == "done" and result.turns == 2
     turns = [b for b in seen if b["stream"]]
-    assert "video_url" in kinds(turns[0]) and "press the button" in turns[0]["messages"][-1]["content"][0]["text"]
+    assert "image_url" in kinds(turns[0]) and "press the button" in turns[0]["messages"][-1]["content"][0]["text"]
     assert turns[1]["messages"][: len(turns[0]["messages"])] == turns[0]["messages"]  # one growing conversation
     # 0-1000 grid over a 1280x720 frame on a 1280x720 pt display
     down = next(e for e in backend.posted if e.kind == "mouse_down")
@@ -364,7 +364,7 @@ def test_the_loop_reads_a_screen_change_ahead_while_it_waits(live):
 
     asyncio.run(go())
     reads = [b for b in seen if not b["stream"]]
-    assert len(reads) == 1 and kinds(reads[0]) == ["video_url"] and p.observed == 1
+    assert len(reads) == 1 and kinds(reads[0]) == ["image_url"] and p.observed == 1
 
 
 # ------------------------------------------------ front-window capture
@@ -502,3 +502,50 @@ def test_settle_waits_for_the_screen_to_go_quiet(live):
 
     waited = asyncio.run(go())
     assert 0.2 <= waited < 0.6  # past the second change plus the quiet time, well short of the 1 s bound
+
+
+def test_a_shortcut_written_again_and_again_is_stopped_after_a_few(live):
+    _, state = live
+    state["replies"] = ["press cmd+down\n" * 30, 'done "ok"\n', 'done "ok"\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=3, text_turns=True)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("open it"))
+    assert result.commands <= 4 + 2, result
+
+
+def test_a_request_after_the_screen_was_read_ahead_is_only_the_words(live):
+    """The path a call takes: the screen is read between requests, then just the words go out."""
+    from freefall.elements import ElementTable
+
+    seen, state = live
+    state["replies"] = ['done "ok"\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=2, text_turns=True)
+
+    class Table:
+        received = 1
+
+        async def wait_for(self, seq, width, height, **_):
+            return ElementTable("t", seq, width, height, {1: {"role": "AXButton", "title": "Go", "x": 1, "y": 1, "w": 9, "h": 9}}, late=True)
+
+        def for_frame(self, width, height):
+            return None
+
+    brain.elements = Table()
+
+    async def go():
+        await brain.provider.warm("sys")
+        watch = asyncio.create_task(brain.attend())
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if any(not b["stream"] and "On screen now" in str(b["messages"][-1]["content"]) for b in seen):
+                break
+        await asyncio.sleep(0.1)
+        watch.cancel()
+        await asyncio.gather(watch, return_exceptions=True)
+        brain.begin()
+        return await brain.run("press go")
+
+    result = asyncio.run(go())
+    assert result.status == "done", result
+    said = [p["text"] for p in [b for b in seen if b["stream"]][0]["messages"][-1]["content"] if p["type"] == "text"]
+    assert said[-1].startswith("The user says: press go") and "Now: " in said[-1]

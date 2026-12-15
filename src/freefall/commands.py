@@ -37,7 +37,7 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close", "select", "place",
 } | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -49,7 +49,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "glide", "open", "close"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "glide", "open", "close", "select", "place"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
 # (el_point) and ink only draw on the client's overlay.
@@ -63,7 +63,8 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 PACES = {"fast": 0.4, "normal": 1.0, "careful": 1.5}  # how long movements take, against normal
-STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open"}
+STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open", "select"}
+PLACES = ("left", "right", "top", "bottom", "full", "center")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
@@ -231,6 +232,14 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         return bad(f"no element #{n} in the table")
     text = None
     label = None
+    # The list's own wording, copied whole: `press #579 link "Mac"`. The name must be that control's.
+    if verb in {"press", "click", "focus"} and (said := re.fullmatch(r'([a-z]+)(?:\s+"(.*)")?(?:\s+@\d+,\d+)?', tail)) and said.group(1) not in {"left", "right", "middle", "x2", "x3"}:
+        el = elements.get(n) if elements is not None else None
+        name = " ".join((said.group(2) or "").split()).casefold()
+        if isinstance(el, dict) and said.group(1) and (not name or " ".join(element_name(el).split()).casefold().startswith(name.rstrip("\u2026."))):
+            tail = ""
+        elif isinstance(el, dict):
+            return bad(f"#{n} is now {element_role(el)} {quote(element_name(el)[:60])}, not what you wrote")
     if verb == "point":
         label = _label(tail)
         if label is None:
@@ -289,7 +298,7 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     by its name. None when the line is not of this form."""
     if elements is None:
         return None
-    rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
+    rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|searchfield|textarea|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
     if verb == "type":
         m = _NAMED_TYPE.match(rest)
         if not m:
@@ -310,6 +319,13 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     hits = [int(by_id.group(1))] if by_id else [] if menu else elements.find(name, kind)
     if len(hits) == 1:
         got = _element_line(verb, verb, verb, f"#{hits[0]}{tail}", raw, index, elements)
+        if isinstance(got, Command):
+            got.source = raw
+        return got
+    if hits and kind == "el_press" and all((elements.get(h) or {}).get("role") == "AXLink" for h in hits):
+        # Links of one name on a page: menu, logo and text lead to the same place. The first in view.
+        first = next((h for h in hits if not elements.get(h).get("off")), hits[0])
+        got = _element_line(verb, verb, verb, f"#{first}", raw, index, elements)
         if isinstance(got, Command):
             got.source = raw
         return got
@@ -430,6 +446,12 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad('point X Y takes an optional quoted label: point X Y "label"')
         return Command("point_at", {"x": xy[0], "y": xy[1], "label": label}, raw, index)
 
+    if verb == "place":
+        m2 = re.fullmatch(r'"([^"]{1,120})"\s+(?:on\s+the\s+)?([a-z]+)(?:\s+half)?(?:\s+(?:of|on)\s+(?:the\s+)?(main|second|other)(?:\s+screen)?)?', rest.strip(), re.I)
+        if not m2 or m2.group(2).lower() not in PLACES:
+            return bad('place needs an app and where: place "Notes" left (or right, top, bottom, full, center; add on second screen)')
+        return Command("place", {"text": m2.group(1), "where": m2.group(2).lower(), "screen": (m2.group(3) or "").lower()}, raw, index)
+
     if verb in INK_VERBS:
         return _ink_line(verb, m.group(1), rest, raw, index, in_bounds)
 
@@ -444,6 +466,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         text = _unquote(rest)
         if verb == "pace" and text.strip().lower() not in PACES:
             return bad("pace is fast, normal or careful")
+        if verb == "select" and not 0 < len(text) <= 2000:
+            return bad("select needs the words to select")
         if verb == "close" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
             return bad("close needs the name of an app or a window title")
         if verb in {"type"} and not text:
@@ -652,6 +676,7 @@ class LineParser:
     buffer: str = ""
     count: int = 0
     in_fence: bool = False
+    open_lines: list[str] = field(default_factory=list)  # a quoted text whose end has not come yet
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
@@ -669,12 +694,32 @@ class LineParser:
         out: list[Parsed] = []
         while "\n" in self.buffer:
             line, self.buffer = self.buffer.split("\n", 1)
-            out.extend(self._line(line))
+            out.extend(self._whole(line))
         return out
+
+    def _whole(self, line: str) -> list[Parsed]:
+        """Text to type may hold real line breaks: keep its lines together
+        until the quote closes. A line with quotes of its own is another step,
+        so then the quote was forgotten and every line stands alone."""
+        quotes = len(re.findall(r'(?<!\\)"', line))
+        if not self.open_lines:
+            if quotes % 2 and re.match(r"\s*(type|write|say|done|note)\b", line, re.I) and not self.in_fence:
+                self.open_lines = [line]
+                return []
+            return self._line(line)
+        if quotes == 0 and len(self.open_lines) < 200:
+            self.open_lines.append(line)
+            return []
+        lines, self.open_lines = [*self.open_lines, line], []
+        if quotes == 1 and line.rstrip().endswith('"'):
+            return self._line("\\n".join(x if i == len(lines) - 1 else x.rstrip("\r") for i, x in enumerate(lines)))
+        return [p for x in lines for p in self._line(x)]
 
     def flush(self) -> list[Parsed]:
         line, self.buffer = self.buffer, ""
-        return self._line(line) if line.strip() else []
+        out = self._whole(line) if line.strip() else []
+        left, self.open_lines = self.open_lines, []
+        return out + [p for x in left for p in self._line(x)]
 
     def _line(self, line: str) -> list[Parsed]:
         stripped = line.strip()
@@ -696,6 +741,11 @@ class LineParser:
             if stripped:
                 self.prose.append(stripped)
             return []
+        if isinstance(p, Command) and p.verb == "open" and getattr(self.elements, "late", False):
+            # From here on the reply is about another app: "Search" is the one over
+            # there, not the one in the window the model saw when it wrote this.
+            t = self.elements
+            self.elements = type(t)(t.table, t.frame_seq, t.width, t.height, {}, late=True)
         self.count += 1
         return [p]
 

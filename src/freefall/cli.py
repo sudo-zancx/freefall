@@ -814,8 +814,7 @@ async def _reflex_step(line: str, brain, gate, executor, ring, task: str) -> str
     return (await executor.execute(cmd, frame)).error
 
 
-class Said(str):
-    """Words from a call, not typed ones: while a task runs they go to it."""
+from .overlay import Said  # noqa: E402  words from a call: while a task runs they go to it
 
 
 _HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
@@ -833,83 +832,102 @@ def after_stop(text: str) -> str | None:
 
 
 async def _companion(args, cfg: Config) -> int:
-    from copy import copy
-
+    from .brain.prompt import NATIVE_PROMPT
     from .overlay import Overlay
+    from .providers import get_provider
+    from .safety.guard import SafetyGuard
+    from .session import LiveSession
 
     loop = asyncio.get_running_loop()
     asked: asyncio.Queue = asyncio.Queue()
     put = lambda item: loop.call_soon_threadsafe(asked.put_nowait, item)  # noqa: E731
-
-    overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)),
-                      on_call=lambda on: loop.call_soon_threadsafe(lambda: state.update(call=on)))
-    state = {"call": False, "brain": None, "pace": "normal", "busy": False, "ahead": ""}
+    live: LiveSession | None = None
+    ready = False
 
     def hearing(text: str) -> None:  # words as they are spoken: a stop does not wait for the end of the sentence
-        if after_stop(text) is not None:
-            if overlay.on_stop:
-                overlay.on_stop()
-            return
-        if state["busy"] or not args.yes_live:
-            return
-        # "Open Safari and find me ...": the app opens while the rest is still
-        # being said. Only what opens, never what changes anything.
-        from .act.executor import named_app, open_locally
-        from .capture.focus import system_prompt
+        if live is not None and live.brain is not None:
+            live.brain.quiet_until = time.monotonic() + 1.0
+        if after_stop(text) is not None and overlay.on_stop:
+            overlay.on_stop()
 
-        app = named_app(text)
-        more = re.search(r"\b(and|then|to|,)\s*\w*$|\b(and|then)\b", text, re.I)
-        if app and more and app != state["ahead"] and not app.startswith("~") and not system_prompt():
-            state["ahead"] = app
-            print(f"opened ahead: {app} ({open_locally(app) or 'ok'})")
-
+    overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)), on_call=lambda on: put(bool(on)))
     overlay.on_hearing = hearing
-    talk: list[tuple[float, str, str]] = []  # when, what was asked, what came of it
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
         return 2
     print("Freefall is ready. Click its menu bar icon or press Control-Shift-Space (or Control-Option-Space); Esc twice or Stop ends a task; Ctrl+C here quits.")
-    from .brain.prompt import NATIVE_PROMPT
-    from .providers import get_provider
-
     provider = get_provider(cfg.provider, cfg)
-    if hasattr(provider, "video_history"):
-        provider.video_history = 40  # long tasks: start the conversation over rarely
-    busy = False
+    if not hasattr(provider, "read_ahead") or getattr(provider, "screen_input", "") != "video":
+        print("the companion needs a local OpenAI-compatible model with screen_input = \"video\"")
+        overlay.close()
+        return 2
+    provider.video_history = 40  # long tasks: start the conversation over rarely
 
-    async def stay_ready() -> None:
-        """Read the opening again now and then: a server that unloads an idle
-        model would make the next task wait a minute for it."""
-        while True:
-            await asyncio.sleep(120)
-            if not busy:
-                await provider.warm(NATIVE_PROMPT)
+    async def fresh() -> float | None:
+        """A clean conversation whose opening the server has read."""
+        nonlocal ready
+        ms = await provider.warm(NATIVE_PROMPT)
+        ready = ms is not None
+        if live is not None:
+            live.fresh()
+        return ms
 
-    ms = await provider.warm(NATIVE_PROMPT)
-    if ms and hasattr(provider, "ask"):
-        from .safety.guard import SafetyGuard
+    async def here() -> LiveSession | None:
+        """The session, opened when first needed."""
+        nonlocal live
+        if live is None:
+            s = LiveSession(cfg, overlay, provider)
+            if why := await s.open():
+                s.close()
+                print(f"cannot work: {why}")
+                overlay.error(why)
+                return None
+            live = s
+        return live
 
+    ms = await fresh()
+    if ms:
         await SafetyGuard(provider.ask).ready()
     print(f"model ready ({ms:.0f} ms)" if ms else "the model server did not answer; tasks will wait for it")
-    keep = asyncio.create_task(stay_ready())
+    last = time.monotonic()
     try:
-        while (task := await asked.get()) is not None:
-            if isinstance(task, Said) and (rest := after_stop(task)) is not None:
+        while True:
+            try:
+                item = await asyncio.wait_for(asked.get(), 60)
+            except asyncio.TimeoutError:
+                idle = time.monotonic() - last
+                if live is not None and live.call:
+                    continue
+                if live is not None and idle > 300:  # nobody is here: stop looking at the screen
+                    live.close()
+                    live = None
+                    await fresh()
+                elif live is not None and idle > 60:
+                    live.watch(False)
+                elif live is None and idle % 180 < 60:
+                    await fresh()  # a server that unloads an idle model would make the next request wait for it
+                continue
+            last = time.monotonic()
+            if item is None:
+                return 0
+            if isinstance(item, bool):
+                if item and (s := await here()):
+                    s.call = True
+                    s.watch(True)
+                elif live is not None:
+                    live.call = False
+                continue
+            if isinstance(item, Said) and (rest := after_stop(item)) is not None:
                 if not rest:
                     continue  # nothing is running
-                task = Said(rest)
-            run = copy(args)
-            now = time.monotonic()
-            run.before = [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in talk[-4:] if now - t < 1200]
-            if state["call"]:
-                run.before.append("You are on a call: the user speaks and their words reach you as text, sometimes misheard: a word that makes no sense here is one that sounds like it (\"quit the fine dog\" is \"quit the Finder\"). Say what you took it for only if it matters. "
-                                  "They hear nothing; they watch what you do and read what you write. A remark like \"no, the other one\" or \"make it ten\" "
-                                  "changes what they asked just before: do that again with the change.")
-            state["brain"], run.outcome, run.pace, state["ahead"] = None, "", state["pace"], ""
-            run.on_brain = lambda b: state.update(brain=b)
-            run.text, run.overlay, run.provider_obj = task, overlay, provider
-            busy = state["busy"] = True
-            job = asyncio.create_task(_run_async(run, cfg))
+                item = Said(rest)
+            if (s := await here()) is None:
+                continue
+            if not ready or s.long():
+                s.watch(False)
+                await fresh()
+            words = item.full() if isinstance(item, Said) else str(item)
+            job = asyncio.create_task(s.run(words))
             while not job.done():
                 more = asyncio.create_task(asked.get())
                 await asyncio.wait({job, more}, return_when=asyncio.FIRST_COMPLETED)
@@ -917,31 +935,40 @@ async def _companion(args, cfg: Config) -> int:
                     more.cancel()
                     break
                 word = more.result()
+                if isinstance(word, bool):
+                    s.call = word
+                    continue
                 if isinstance(word, Said):
-                    print(f"heard: {word}")
+                    print(f"heard: {word.full()}")
                     if (rest := after_stop(word)) is not None:
-                        overlay.on_stop and overlay.on_stop()
+                        s.stop()
                         if rest:  # "stop, open Notes instead"
                             await asyncio.wait({job})
                             asked.put_nowait(Said(rest))
                         continue
-                    if state["brain"] is not None:
-                        state["brain"].hear(str(word))
+                    if not job.done():
+                        s.brain.hear(word.full())
                         continue
-                overlay.on_stop and overlay.on_stop()  # a new task replaces the running one
+                s.stop()  # a new task replaces the running one
                 await asyncio.wait({job})
                 asked.put_nowait(word)
             if job.exception() is not None:
-                print(f"task failed: {job.exception()}")
+                print(f"task failed: {type(job.exception()).__name__}: {job.exception()}")
                 overlay.error("Something went wrong")
-            state["pace"], state["busy"] = getattr(run, "pace", "normal"), False
-            talk.append((time.monotonic(), str(task), run.outcome or "stopped"))
-            overlay.on_stop = None
-            await provider.warm(NATIVE_PROMPT)  # the next task starts from a clean opening
-            busy = False
-        return 0
+                await fresh()
+            elif s.unheard:  # before anything said later
+                later = [Said(s.unheard)]
+                while not asked.empty():
+                    later.append(asked.get_nowait())
+                for x in later:
+                    asked.put_nowait(x)
+                s.unheard = ""
+                continue
+            s.watch(True)
+            last = time.monotonic()
     finally:
-        keep.cancel()
+        if live is not None:
+            live.close()
         overlay.close()
 
 

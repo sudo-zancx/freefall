@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 import time
 from typing import AsyncIterator, Sequence
 
@@ -43,7 +44,11 @@ def clean_reply(text: str) -> str:
         cut = text.find(mark)
         if cut >= 0:
             text = text[:cut]
-    return text.strip() + "\n" if text.strip() else ""
+    lines = text.strip().splitlines()
+    # Waiting after the last step is the harness's job. Left in, it becomes a habit.
+    while len(lines) > 1 and re.fullmatch(r"\s*wait\s+\d+\s*", lines[-1]):
+        lines.pop()
+    return "\n".join(lines).strip() + "\n" if lines else ""
 
 
 class OpenAICompatibleProvider:
@@ -138,7 +143,13 @@ class OpenAICompatibleProvider:
         """
         if self.screen_input != "video" or self._streaming:
             return None
-        base = [{"role": "user", "content": "Get ready for the next task."}, {"role": "assistant", "content": 'note "ready"'}]
+        # The model keeps to the shape of its own earlier replies for a whole
+        # conversation: opened with a one-line reply, it wrote one step a turn
+        # ever after (measured on 12 jobs, 69 turns). So it opens with steps
+        # that need no look in between written together.
+        base = [{"role": "user", "content": "An example, not the real screen. Task: Look up otters in the app Field Guide.\n"
+                                            'Front window: Field Guide, titled "Birds"\nsearchfield "Search"\nbutton "Filter"'},
+                {"role": "assistant", "content": 'type in "Search" "otters"\npress return\n'}]
         payload = self._base_payload(base[0], 1, stream=False)
         payload["messages"] = [{"role": "system", "content": system}, base[0]]
         started = time.monotonic()
@@ -151,6 +162,17 @@ class OpenAICompatibleProvider:
         self.reset_session()
         self._system = system
         return round((time.monotonic() - started) * 1000, 1)
+
+    def _screen_part(self, screen: Sequence[Frame]) -> dict:
+        """What is on screen: one picture, or a clip when it has not stopped
+        moving. A still costs half a clip to read (Basalt 0.7.3, 640 px:
+        590 ms against 1,095 ms to the first token)."""
+        seen = list({f.seq: f for f in screen}.values())
+        if len(seen) >= len(screen) > 1:  # another picture at every sample time: something plays
+            return self._clip_part(screen)
+        last = screen[-1]
+        jpeg = clips._scaled_jpeg(last, clips._fit(last.width, last.height, self.video_edge), 75)
+        return {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")}}
 
     def _clip_part(self, screen: Sequence[Frame]) -> dict:
         data, _w, _h = clips.clip_from_frames(screen, edge=self.video_edge, count=self.video_frames, fps=self.video_fps)
@@ -176,6 +198,34 @@ class OpenAICompatibleProvider:
             payload["stop"] = list(STOP)
         return payload
 
+    async def read_ahead(self, text: str, screen: Sequence[Frame]) -> bool:
+        """Have the server read what is in front now, before anyone asks for
+        anything: the next turn's message opens with it. Adds to what was read
+        ahead before, so only what is new costs time."""
+        if self._system is None or self._streaming or self._observing is not None:
+            return False
+        parts = [{"type": "text", "text": text}] + ([self._screen_part(screen)] if screen else [])
+        payload = self._base_payload({"role": "user", "content": self._pending + parts}, 1, stream=False)
+        done = asyncio.get_running_loop().create_future()
+        self._observing = done
+        started = time.monotonic()
+        try:
+            await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload, base_url=self.base_url, timeout=20)
+        except Exception:
+            return False
+        finally:
+            self._observing = None
+            done.set_result(None)
+        self._pending += parts
+        if screen:
+            self._pending_seq = screen[-1].seq
+        self.observed += 1
+        self.observe_ms = round((time.monotonic() - started) * 1000, 1)
+        return True
+
+    def forget_ahead(self) -> None:
+        self._pending, self._pending_seq = [], 0
+
     async def observe(self, frames: Sequence[Frame]) -> bool:
         """Read the newest clip into the server's cache before anyone asks.
 
@@ -192,7 +242,7 @@ class OpenAICompatibleProvider:
         screen = [f for f in frames if f.seq > 0]
         if not screen or screen[-1].seq <= self._pending_seq or len(self._pending) >= self.observe_max:
             return False
-        part = self._clip_part(screen)
+        part = self._screen_part(screen)
         payload = self._base_payload({"role": "user", "content": self._pending + [part]}, 1, stream=False)
         done = asyncio.get_running_loop().create_future()
         self._observing = done
@@ -226,7 +276,7 @@ class OpenAICompatibleProvider:
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
         ahead = list(self._pending)  # clips `observe` already had the server read
         # A clip read ahead still shows the screen unless a changed frame came after it.
-        fresh = [] if not screen or ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._clip_part(screen)]
+        fresh = [] if not screen or ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._screen_part(screen)]
         image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
         text_part = [{"type": "text", "text": text}] if text else []
         if ahead:

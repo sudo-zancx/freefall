@@ -8,7 +8,8 @@ import Speech
 @MainActor
 public final class VoiceCall {
     public var onHeard: ((String) -> Void)?  // what is being said, as it is said
-    public var onSaid: ((String) -> Void)?  // a finished thought
+    /// A finished thought. After a unit separator each: what else a short one may have been.
+    public var onSaid: ((String) -> Void)?
     public var onLevel: ((Double) -> Void)?
     public var onEnd: ((String?) -> Void)?  // nil, or why it could not go on
 
@@ -32,17 +33,24 @@ public final class VoiceCall {
             let (stream, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
             self.feed = feed
             text = Task {
-                let ears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+                let ears = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults, .alternativeTranscriptions], attributeOptions: [])
                 let brain = SpeechAnalyzer(modules: [ears], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
                 let read = Task { @MainActor () -> String in
-                    var settled = "", open = ""
+                    var settled = "", open = "", parts: [(String, [String])] = []
                     do {
                         for try await r in ears.results {
-                            if r.isFinal { settled += String(r.text.characters); open = "" } else { open = String(r.text.characters) }
+                            if r.isFinal {
+                                settled += String(r.text.characters); open = ""
+                                parts.append((String(r.text.characters), r.alternatives.map { String($0.characters) }))
+                            } else { open = String(r.text.characters) }
                             heard(VoiceCall.tidy(settled + open))
                         }
                     } catch {}
-                    return VoiceCall.tidy(settled + open)
+                    // A misheard word can sit in any part of the sentence, not just its end.
+                    let others = parts.indices.flatMap { i in
+                        parts[i].1.dropFirst().map { alt in parts.indices.map { $0 == i ? alt : parts[$0].0 }.joined() + open }
+                    }
+                    return VoiceCall.withOthers(VoiceCall.tidy(settled + open), others)
                 }
                 do {
                     // Returns when the sound ends; then everything heard is made final.
@@ -115,6 +123,8 @@ public final class VoiceCall {
         let f = try AVAudioFile(forReading: url), natural = f.processingFormat
         guard let convert = AVAudioConverter(from: natural, to: format) else { return }
         let size = AVAudioFrameCount(natural.sampleRate / 20)
+        let began = BuddyModel.now
+        var played = 0.0
         while live {
             guard let b = AVAudioPCMBuffer(pcmFormat: natural, frameCapacity: size) else { return }
             if f.framePosition < f.length { try f.read(into: b, frameCount: size) } else {
@@ -122,7 +132,8 @@ public final class VoiceCall {
                 for c in 0..<Int(natural.channelCount) { memset(b.floatChannelData![c], 0, Int(size) * 4) }
             }
             take(Self.convert(b, convert, format), Self.level(b))
-            try await Task.sleep(for: .milliseconds(50))
+            played += 0.05  // by the clock, so a long file does not fall behind
+            try await Task.sleep(for: .seconds(max(0.001, began + played - BuddyModel.now)))
         }
     }
 
@@ -143,7 +154,7 @@ public final class VoiceCall {
             let quiet = t - said.loud
             // In a loud room the level never drops: then no new words for a while is the pause.
             let wordless = said.changed > 0 && t - said.changed > 1.1
-            if wordless || quiet > 0.6 && t - said.changed > 0.3 || quiet > 1.5 || said.seconds > 40 { finish(said) }
+            if wordless || quiet > 0.35 || said.seconds > 40 { finish(said) }
             return
         }
         recent.append(sound)
@@ -160,6 +171,7 @@ public final class VoiceCall {
         recent.forEach { said.feed.yield(AnalyzerInput(buffer: $0)) }
         recent = []
         now = said
+        onHeard?("")  // someone has started to speak
     }
 
     private func finish(_ said: Thought) {
@@ -169,8 +181,18 @@ public final class VoiceCall {
         spoken = Task { [weak self] in
             await before?.value
             let text = await said.text.value
-            if let self, self.live, !text.isEmpty { self.onSaid?(text) }
+            if let self, self.live, text.contains(where: { $0.isLetter || $0.isNumber }) { self.onSaid?(text) }
         }
+    }
+
+    /// One or two words are easily misheard ("Done" for "Down") and the right one
+    /// is often the recogniser's second guess: the guesses go along.
+    nonisolated static func withOthers(_ text: String, _ others: [String]) -> String {
+        func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces) }
+        guard text.split(separator: " ").count <= 12 else { return text }
+        var known: Set = [plain(text), ""], out = [text]
+        for o in others where known.insert(plain(o)).inserted && out.count < 5 { out.append(tidy(o).trimmingCharacters(in: .punctuationCharacters)) }
+        return out.joined(separator: "\u{1F}")
     }
 
     /// Without what is not words: the recogniser writes noise as "-." or "....".
