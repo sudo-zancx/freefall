@@ -870,7 +870,7 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        think = native and hasattr(self.provider, "reasoning_effort") and (trouble or turn == 1 and (len(self.task.split()) > 12 or len(self.before) > 1 and "on a call" in self.before[-1]))
+        think = native and hasattr(self.provider, "reasoning_effort") and (trouble or turn == 1 and len(self.task.split()) > 12)
         if native and hasattr(self.provider, "reasoning_effort"):
             # A moment's thought where it pays: before a long request, and when something did not work.
             self._effort = getattr(self, "_effort", self.provider.reasoning_effort)
