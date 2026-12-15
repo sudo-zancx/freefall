@@ -251,6 +251,22 @@ class Brain:
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
 
+    async def _wait_for_the_user(self) -> bool:
+        """macOS asks a permission or password question: say so once, touch
+        nothing, and carry on when it is gone. True if it had to wait."""
+        ask = getattr(self.executor, "system_prompt", None)
+        if not (ask and self.cfg.text_turns and self.executor.live) or not await asyncio.to_thread(ask):
+            return False
+        self.print("waiting: macOS is asking the user something")
+        if self.overlay:
+            self.overlay.label("Waiting for you")
+            self.overlay.say("macOS is asking you something. Answer its box and I'll carry on.")
+        while not self.killswitch.stopped and await asyncio.to_thread(ask):
+            await asyncio.sleep(0.25)
+        if not self.killswitch.stopped:
+            self.feedback.append("macOS asked the user something and they answered it; carry on with the task.")
+        return True
+
     def hear(self, text: str) -> None:
         """The user speaks while the task runs (a call): the turn under way
         stops at once and the next one knows."""
@@ -1251,6 +1267,8 @@ class Brain:
                         await asyncio.sleep(0.1)
                     self.feedback.append("The user used the mouse or keyboard; the screen may have changed.")
                 self.interrupted.clear()
+            if await self._wait_for_the_user():
+                continue
             self._spoke = False
             turn += 1
             early = None

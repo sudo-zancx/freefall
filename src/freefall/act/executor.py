@@ -162,7 +162,7 @@ def reflex(task: str) -> list[str] | None:
         return None if re.match(r"(?:please\s+)?in\b", text, re.I) else lines
     m = re.fullmatch(r"\s*(?:,\s*)?(?:and\s+|then\s+|and then\s+)?(?:show(?:\s+me)?|go to|open|select|switch to)\s+(?:the\s+)?"
                      r"([\w&’' -]{2,40}?)(?:\s+(?:page|pane|panel|tab|section|settings))?", rest, re.I)
-    if not m or re.search(r"\b(and|then|or|with|for|to|in|of|first|last|next|new|my|all)\b", m.group(1), re.I):
+    if not m or re.search(r"\b(and|then|or|with|for|to|in|of|first|last|next|new|my|all|website|site|page|com|news)\b", m.group(1), re.I):
         return None
     return lines + [f'press "{m.group(1).strip()}"']
 

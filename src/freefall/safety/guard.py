@@ -30,6 +30,8 @@ SPENDS = re.compile(
     r"send\s+money)\b|^\s*pay\s*$", re.I)
 # On a web page a link with one of these may do it rather than lead to it.
 HEAVY = re.compile(r"\b(delete|remove|erase|unsubscribe|cancel|log\s+out|sign\s+out|confirm|allow|authori[sz]e|accept|agree|send|post|publish|transfer)\b", re.I)
+# Saying no to a website's or app's request gives nothing away. (macOS's own prompts never get this far.)
+REFUSES = re.compile(r"^(don[\u2019']t\s+allow|deny|decline|reject(\s+all)?|not\s+now|no\s+thanks|never\s+for\s+this\s+website)$", re.I)
 SECRET = re.compile(r"\b(password|passcode|pin\s+code|credentials?|secret\s+key|api\s+key)\b", re.I)
 POWER = re.compile(r"\b(restart|shut\s+down|reboot)\b", re.I)
 # One press on a name rings that person.
@@ -161,6 +163,8 @@ class SafetyGuard:
             self.print(f"  safety: blocked (spends money): {step}")
             return False
         el = cmd.args.get("element") or {}
+        if cmd.verb == "el_press" and REFUSES.match(element_name(el).strip() if el else ""):
+            return True
         if el.get("page") and (el.get("role") == "AXRadioButton" or el.get("role") == "AXLink" and not HEAVY.search(element_name(el))):
             return True  # picks an option or opens a page; what commits to it is another step
         key = (self.task, self.window, step)

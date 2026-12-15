@@ -246,3 +246,15 @@ def test_a_name_inside_a_longer_one_opens_the_longer_one(monkeypatch):
     assert executor.reflex("open phone") == ['open "Phone"']
     assert executor.named_app("open the phone book") is None
     assert executor.named_app("in Notes write hello") == "Notes"
+
+
+def test_he_waits_for_a_macos_prompt_and_carries_on():
+    from types import SimpleNamespace
+
+    from freefall.brain.loop import Brain
+
+    up, said = iter(["UserNotificationCenter", "UserNotificationCenter", None]), []
+    me = SimpleNamespace(executor=SimpleNamespace(system_prompt=lambda: next(up), live=True), cfg=SimpleNamespace(text_turns=True), feedback=[],
+                         overlay=SimpleNamespace(label=said.append, say=said.append), killswitch=SimpleNamespace(stopped=False), print=lambda *_: None)
+    assert asyncio.run(Brain._wait_for_the_user(me)) is True
+    assert len(said) == 2 and len(me.feedback) == 1

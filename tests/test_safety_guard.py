@@ -69,6 +69,11 @@ def test_a_name_in_the_phone_app_is_a_call():
     assert check('press "Max, Outgoing phone, Friday"', answer="look yes", window="Notes, Notes") == ("allow", [])
 
 
+def test_he_may_say_no_to_a_website_but_not_yes():
+    assert check('press "Don\u2019t Allow"', answer="access no") == ("allow", [])
+    assert check('press "Allow"', answer="access no")[0] == "deny"
+
+
 def test_stop_anywhere_in_what_was_said_stops():
     from freefall.cli import after_stop
 

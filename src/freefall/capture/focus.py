@@ -36,14 +36,29 @@ def on_display(rect: tuple[float, float, float, float], displays) -> tuple | Non
     return None
 
 
+def active_pid() -> int | None:
+    """The app that has the keyboard, asked anew; None when macOS does not say."""
+    try:
+        import ApplicationServices as AS
+
+        everything = AS.AXUIElementCreateSystemWide()
+        AS.AXUIElementSetMessagingTimeout(everything, 0.15)
+        err, app = AS.AXUIElementCopyAttributeValue(everything, "AXFocusedApplication", None)
+        return int(AS.AXUIElementGetPid(app, None)[1]) if err == 0 and app is not None else None
+    except Exception:
+        return None
+
+
 def front_window(display: DisplayGeometry) -> tuple | None:
     """(app name, rectangle in global points, its display, the app's pid) of
     the front window, or None: no such window, another system, or the lookup
     failed. The window may be on another display than `display`: the task
     follows the front app, not the screen it started on.
 
-    Front means first in the window server's front-to-back order. A process
-    with no run loop gets a stale answer from NSWorkspace's frontmost app."""
+    Front means the top window of the app that has the keyboard. The window
+    server's order alone is wrong with two screens: an app that only sits on
+    the other one can come first. Without an answer, that order has to do. A
+    process with no run loop gets a stale answer from NSWorkspace."""
     if sys.platform != "darwin":
         return None
     try:
@@ -57,7 +72,9 @@ def front_window(display: DisplayGeometry) -> tuple | None:
         windows = Quartz.CGWindowListCopyWindowInfo(
             Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID
         )
-        for w in windows or []:  # front to back
+        active = active_pid()
+        order = sorted(windows or [], key=lambda w: w.get("kCGWindowOwnerPID") != active)  # stable: front to back
+        for w in order:
             if w.get("kCGWindowLayer") != 0 or w.get("kCGWindowOwnerPID") == os.getpid():
                 continue
             if float(w.get("kCGWindowAlpha", 1.0)) <= 0.05:
