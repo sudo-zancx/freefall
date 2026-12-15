@@ -245,6 +245,7 @@ class Brain:
         self._tried_at: dict = {}
         self._acted_last = False  # the turn before ran steps
         self._searched = ""  # typed in a search field this turn
+        self._needs_picture: set[str] = set()  # apps whose list of controls is not enough to work from
         self._verbs_before: set = set()  # and which
         self._asked_look = False  # it wrote `inspect` for the whole view
         self.quiet_until = 0.0  # no reading ahead before this (monotonic)
@@ -945,6 +946,12 @@ class Brain:
                 self._wants_look = True
         if turn > 1 and not words_first and {"glide", "scroll"} & self._verbs_before and not getattr(table, "page", ""):
             self._wants_look = True  # one scrolls to see: drawn content is in no list
+        app = frame.meta.get("focus")
+        if app and table is not None and not table.page:
+            if self._asked_look:
+                self._needs_picture.add(app)  # its list did not say enough: no more asking in this app
+            if turn > 1 and not words_first and app in self._needs_picture:
+                self._wants_look = True
         self._asked_look = False
         self._glimpse = glimpse
         look = not self._skip_pixels(frame, table)

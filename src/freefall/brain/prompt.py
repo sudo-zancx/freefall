@@ -212,7 +212,8 @@ def the_time() -> str:
     import datetime
 
     t = datetime.datetime.now()
-    return f"Now: {t:%A} {t.day} {t:%B %Y, %H:%M}"
+    n = t + datetime.timedelta(days=1)
+    return f"Now: {t:%A} {t.day} {t:%B %Y, %H:%M} (tomorrow is {n:%A} {n.day} {n:%B})"
 
 
 def tally(steps: list[str], most: int = 14) -> str:
