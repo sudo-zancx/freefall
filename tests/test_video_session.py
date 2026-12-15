@@ -201,3 +201,154 @@ def test_video_input_captures_from_a_stream_unless_a_backend_is_named():
     assert _capture_choice("auto", video) == "sck-stream"
     assert _capture_choice("mss", video) == "mss"
     assert _capture_choice("auto", image) == "auto"
+
+
+# ------------------------------------------------- reading ahead (observe)
+@pytest.fixture
+def live(monkeypatch):
+    """A server that answers streamed turns from a script and one-token reads with JSON."""
+    seen: list[dict] = []
+    state = {"fail_reads": False, "replies": []}
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        if not body["stream"]:
+            if state["fail_reads"]:
+                return httpx.Response(500, content=b"boom")
+            return httpx.Response(200, json={"choices": [{"message": {"content": "o"}}]})
+        turns = sum(1 for b in seen if b["stream"])
+        replies = state["replies"]
+        return sse(replies[min(turns, len(replies)) - 1] if replies else f"click {turns} 2\n")
+
+    c = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(_http, "client", lambda base_url="": c)
+    return seen, state
+
+
+def kinds(body: dict) -> list[str]:
+    return [p["type"] for p in body["messages"][-1]["content"]]
+
+
+def test_a_clip_read_ahead_opens_the_next_turn_unchanged(live):
+    seen, _ = live
+    p = video_provider()
+
+    async def go():
+        msgs = [Message("system", "sys"), Message("user", "turn one")]
+        assert not await p.observe([frame(1)])  # no conversation yet: the first turn reads its own clip
+        [c async for c in p.stream(msgs, images=[frame(1), frame(2)])]
+        assert await p.observe([frame(2), frame(3)])
+        assert not await p.observe([frame(2), frame(3)])  # nothing newer to read
+        still = [frame(3), Frame(frame(4).jpeg, 1280, 720, 4.0, seq=4, changed=False)]
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "turn two")], images=still)]
+
+    asyncio.run(go())
+    first, read, second = seen
+    assert kinds(first) == ["text", "video_url"]  # nothing read ahead: text first, clip last
+    assert read["stream"] is False and read["max_tokens"] == 1 and kinds(read) == ["video_url"]
+    assert read["messages"][:-1] == first["messages"] + [{"role": "assistant", "content": "click 1 2\n"}]
+    # The turn opens with the very clip the server already read; only text is new.
+    assert kinds(second) == ["video_url", "text"]
+    assert second["messages"][-1]["content"][0] == read["messages"][-1]["content"][0]
+    assert second["messages"][:-1] == read["messages"][:-1]
+    assert p.read_ahead_used == 1 and p.observed == 1 and p._pending == []
+
+
+def test_a_change_after_the_read_ahead_adds_a_clip_and_reads_are_capped(live):
+    seen, _ = live
+    p = video_provider()
+
+    async def go():
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "one")], images=[frame(1)])]
+        got = [await p.observe([frame(n)]) for n in (2, 3, 4, 5)]
+        assert got == [True, True, True, False]  # observe_max clips, then the turn has to come
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "two")], images=[frame(5), frame(6)])]
+
+    asyncio.run(go())
+    reads = [b for b in seen if not b["stream"]]
+    assert [kinds(b) for b in reads] == [["video_url"], ["video_url"] * 2, ["video_url"] * 3]
+    assert reads[2]["messages"][-1]["content"][:2] == reads[1]["messages"][-1]["content"]  # each read extends the last
+    assert kinds(seen[-1]) == ["video_url"] * 4 + ["text"]  # three read ahead, one for the change since
+
+
+def test_a_failed_read_ahead_costs_nothing(live):
+    seen, state = live
+    state["fail_reads"] = True
+    p = video_provider()
+
+    async def go():
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "one")], images=[frame(1)])]
+        assert not await p.observe([frame(2)])
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "two")], images=[frame(2)])]
+
+    asyncio.run(go())
+    assert kinds(seen[-1]) == ["text", "video_url"] and p.read_ahead_used == 0
+
+
+def test_screenshot_mode_never_reads_ahead(live):
+    seen, _ = live
+    cfg = Config()
+    p = get_provider("openai-compatible:qwen4-hq", cfg)
+    run(p, [frame(1)])
+    assert asyncio.run(p.observe([frame(2)])) is False and len(seen) == 1
+
+
+# ------------------------------------------- the planner loop, end to end
+def brain_on(provider, **cfg):
+    from freefall.act.executor import Executor
+    from freefall.act.quartz import DryRunBackend
+    from freefall.brain import Brain, BrainConfig
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    from freefall.decide.fake import FakeDecider
+    from freefall.safety.gate import SafetyGate
+    from freefall.safety.killswitch import KillSwitch
+    from freefall.types import DisplayGeometry
+
+    clock, ring, backend, ks = SessionClock(), FrameRing(64), DryRunBackend(), KillSwitch()
+    display = DisplayGeometry(1, 0, 0, 1280, 720, 1.0)
+
+    def show(color):
+        f = frame(0, color=color)
+        return ring.push(Frame(f.jpeg, 1280, 720, clock.now(), display=display))
+
+    show((200, 200, 200))
+    decider = FakeDecider({"risk": 0, "step_done": 0.9})
+    brain = Brain(provider=provider, decider=decider, ring=ring, executor=Executor(backend, clock, ks),
+                  gate=SafetyGate(decider), clock=clock, killswitch=ks,
+                  config=BrainConfig(**{"max_turns": 3, **cfg}), printer=lambda msg: None)
+    return brain, backend, show
+
+
+def test_a_dry_run_through_the_loop_clicks_where_the_model_pointed(live):
+    seen, state = live
+    state["replies"] = ["click 250 500\n", 'done "ok"\n']
+    brain, backend, _ = brain_on(video_provider())
+    result = asyncio.run(brain.run("press the button"))
+    assert result.status == "done" and result.turns == 2
+    turns = [b for b in seen if b["stream"]]
+    assert "video_url" in kinds(turns[0]) and "press the button" in turns[0]["messages"][-1]["content"][0]["text"]
+    assert turns[1]["messages"][: len(turns[0]["messages"])] == turns[0]["messages"]  # one growing conversation
+    # 0-1000 grid over a 1280x720 frame on a 1280x720 pt display
+    down = next(e for e in backend.posted if e.kind == "mouse_down")
+    assert (round(down.x), round(down.y)) == (320, 360)
+
+
+def test_the_loop_reads_a_screen_change_ahead_while_it_waits(live):
+    seen, _ = live
+    p = video_provider()
+    brain, _backend, show = brain_on(p)
+
+    async def go():
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "one")], images=brain.ring.latest(1))]
+        watcher = asyncio.create_task(brain._observe_loop())
+        await asyncio.sleep(0.15)
+        assert all(b["stream"] for b in seen)  # a still screen is not re-read
+        show((20, 20, 20))
+        await asyncio.sleep(0.6)
+        watcher.cancel()
+
+    asyncio.run(go())
+    reads = [b for b in seen if not b["stream"]]
+    assert len(reads) == 1 and kinds(reads[0]) == ["video_url"] and p.observed == 1

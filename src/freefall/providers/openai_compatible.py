@@ -2,13 +2,15 @@
 server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 from typing import AsyncIterator, Sequence
 
 from ..capture import clip as clips
 from ..commands import NORM1000, model_space
 from ..redact import redact
-from ._http import sse_json
+from ._http import post_json, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 
@@ -79,6 +81,16 @@ class OpenAICompatibleProvider:
         self._system: str | None = None
         self._turns: list[dict] = []
         self._last_seq = 0
+        # Clips read into the server's cache ahead of the next turn (`observe`).
+        # They open that turn's message, so the turn itself adds only text.
+        self.observe_max = 3  # clips one turn may open with
+        self._pending: list[dict] = []
+        self._pending_seq = 0
+        self._observing: asyncio.Future | None = None
+        self._streaming = False
+        self.observed = 0  # clips read ahead so far
+        self.observe_ms: float | None = None  # how long the last read-ahead took
+        self.read_ahead_used = 0  # clips the last turn found already read
         if screen_input == "video":
             # The clip is smaller than the captured frame, so the model must
             # not answer in clip pixels: a 0-1000 grid is size-independent.
@@ -91,6 +103,64 @@ class OpenAICompatibleProvider:
         self._system = None
         self._turns = []
         self._last_seq = 0
+        self._pending = []
+        self._pending_seq = 0
+
+    def _clip_part(self, screen: Sequence[Frame]) -> dict:
+        data, _w, _h = clips.clip_from_frames(screen, edge=self.video_edge, count=self.video_frames, fps=self.video_fps)
+        url = f"data:{clips.MIME};base64," + base64.b64encode(data).decode("ascii")
+        return {"type": "video_url", "video_url": {"url": url}, "fps": self.video_fps, "max_frames": self.video_frames}
+
+    def _base_payload(self, user: dict, max_tokens: int, stream: bool) -> dict:
+        system = [{"role": "system", "content": self._system}] if self._system else []
+        payload = {
+            "model": self.model,
+            "messages": system + self._turns + [user],
+            "stream": stream,
+            "max_tokens": max_tokens,
+            "temperature": 0.2,
+        }
+        if stream:
+            payload["stream_options"] = {"include_usage": True}
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return payload
+
+    async def observe(self, frames: Sequence[Frame]) -> bool:
+        """Read the newest clip into the server's cache before anyone asks.
+
+        Sends the conversation so far plus the clips of the coming turn and
+        asks for one token. The reply is thrown away; what stays is the
+        server's cache, so the turn that follows opens with clips it has
+        already read (Basalt 0.7.3: first token after about 0.1 s against
+        about 1.1 s). Each call adds one clip, so a screen that keeps changing
+        while Freefall acts is watched as a sequence of clips, not skipped.
+        Returns False when there is nothing new to read or a request is running.
+        """
+        if self.screen_input != "video" or self._system is None or self._streaming or self._observing is not None:
+            return False
+        screen = [f for f in frames if f.seq > 0]
+        if not screen or screen[-1].seq <= self._pending_seq or len(self._pending) >= self.observe_max:
+            return False
+        part = self._clip_part(screen)
+        payload = self._base_payload({"role": "user", "content": self._pending + [part]}, 1, stream=False)
+        done = asyncio.get_running_loop().create_future()
+        self._observing = done
+        started = time.monotonic()
+        try:
+            await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
+                            base_url=self.base_url)
+        except Exception:
+            return False  # reading ahead is best effort; the turn reads the clip itself
+        else:
+            self._pending.append(part)
+            self._pending_seq = screen[-1].seq
+            self.observed += 1
+            self.observe_ms = round((time.monotonic() - started) * 1000, 1)
+            return True
+        finally:
+            self._observing = None
+            done.set_result(None)
 
     def _video_request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, dict, int]:
         """The request for one video turn, the user message to remember if it
@@ -104,24 +174,22 @@ class OpenAICompatibleProvider:
             self._system = system
         screen = [f for f in images if f.seq > 0]  # what was on screen at each sample time
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
-        data, _w, _h = clips.clip_from_frames(screen, edge=self.video_edge, count=self.video_frames, fps=self.video_fps)
-        url = f"data:{clips.MIME};base64," + base64.b64encode(data).decode("ascii")
-        # Text first, clip last, nothing after it: text after a clip makes the
-        # server read the turn in one more pass (Basalt 0.7.3: about 950 ms
-        # against 1,400 ms for the same 811 tokens).
-        parts: list[dict] = [{"type": "text", "text": text}] if text else []
-        parts += [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
-        parts.append({"type": "video_url", "video_url": {"url": url}, "fps": self.video_fps, "max_frames": self.video_frames})
+        ahead = list(self._pending)  # clips `observe` already had the server read
+        # A clip read ahead still shows the screen unless a changed frame came after it.
+        fresh = [] if ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._clip_part(screen)]
+        image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
+        text_part = [{"type": "text", "text": text}] if text else []
+        if ahead:
+            # The message must open exactly as it was read ahead, so the text follows the clips.
+            parts = ahead + fresh + image_parts + text_part
+        else:
+            # Nothing read ahead: text first and the clip last, because text
+            # after an unread clip costs the server one more read pass
+            # (Basalt 0.7.3: about 950 ms against 1,400 ms for 811 tokens).
+            parts = text_part + image_parts + fresh
+        self.read_ahead_used = len(ahead)
         user = {"role": "user", "content": parts}
-        out = ([{"role": "system", "content": system}] if system else []) + self._turns + [user]
-        payload = {
-            "model": self.model,
-            "messages": out,
-            "stream": True,
-            "max_tokens": max_tokens,
-            "temperature": 0.2,
-            "stream_options": {"include_usage": True},
-        }
+        payload = self._base_payload(user, max_tokens, stream=True)
         return payload, user, screen[-1].seq
 
     def headers(self) -> dict[str, str]:
@@ -138,8 +206,8 @@ class OpenAICompatibleProvider:
             payload, user, seq = self._video_request(messages, images, max_tokens)
         else:
             payload, user, seq = self.payload(messages, images, max_tokens), None, 0
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
+            if self.reasoning_effort:
+                payload["reasoning_effort"] = self.reasoning_effort
         return payload, user, seq
 
     async def stream(
@@ -152,9 +220,12 @@ class OpenAICompatibleProvider:
     ) -> AsyncIterator[str]:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
+        if self._observing is not None:
+            await self._observing  # the clip being read ahead is the one this turn needs
         self.timing = StreamTiming()
         payload, video_turn, video_seq = self._request(messages, images, max_tokens)
         reply: list[str] = []
+        self._streaming = True
         try:
             async for ev in sse_json(
                 f"{self.base_url}/chat/completions",
@@ -183,9 +254,12 @@ class OpenAICompatibleProvider:
             # Remember the turn once the model has answered any of it, also
             # when the brain stops reading early (a replan): the server has
             # the clip in its cache either way, and the next turn builds on it.
+            self._streaming = False
             if video_turn is not None and reply:
                 self._turns += [video_turn, {"role": "assistant", "content": "".join(reply)}]
                 self._last_seq = max(self._last_seq, video_seq)
+                self._pending = []
+                self._pending_seq = max(self._pending_seq, video_seq)
         self.timing.mark_done()
 
 

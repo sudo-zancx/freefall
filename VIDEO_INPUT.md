@@ -29,12 +29,26 @@ reasoning_effort = "none" # sent to the server as-is when set
 5. **Coordinates.** The clip is smaller than the captured frame, so the model answers on the
    0-1000 grid and the brain converts to pixels.
 
+## Watching while acting (read-ahead)
+
+While Freefall acts and waits, a background observer (`brain/loop.py: _observe_loop`) sends each
+screen change to the server as a clip and asks for one token. The reply is thrown away; what stays
+is the server's cache. The next planner turn opens with those same clips, so it only adds text.
+Up to three clips are read ahead per turn; a screen that has not changed is not re-read. A failed
+read costs nothing: the turn reads the clip itself.
+
 ## What "video" means here, precisely
 
-- The source is a screen stream and the model reads the turn through its video path, with real
+- The source is a screen stream and the model reads each clip through its video path, with real
   timing between frames.
-- It is **not** a continuous feed. The model sees four frames per turn at 2 frames a second. Frames
-  that arrive while the model is answering reach it on the next turn, not during this one.
+- It is **not** a continuous feed and the model does not watch while it writes. One request runs at
+  a time. Each clip is four frames at 2 frames a second; a change is read after the screen has been
+  still for 0.2 s, or once a second while it keeps changing.
+- Read-ahead moves the cost; it does not remove it. Reading a clip still takes the server about
+  1.05 s. The planner turn is fast only when that read finished while Freefall was busy anyway
+  (running the last action, waiting for the app). From a screen change to the first click is still
+  about 1.5 s on this server.
+- The first turn of a task has nothing read ahead.
 - The macOS app already captures with a ScreenCaptureKit stream and sends changed frames to the
   brain; video input then builds clips from those frames with their real times. The app's stream
   is change-gated at 4 frames a second, so a clip there is only as dense as the frames it sent.
@@ -43,38 +57,45 @@ reasoning_effort = "none" # sent to the server as-is when set
 
 Server: Basalt 0.7.3, Qwen4-35B-A3B (NVFP4), one RTX 5070 with part of the model in system RAM,
 over a LAN. Freefall's own planner prompt, provider and command parser; synthetic 1280x720 screens;
-six turns a run; time from request to the first parsed `click`.
+six turns a run; time from the planner's request to the first parsed `click`.
 
 | Mode | Median time to first click | Worst click error |
 |---|---|---|
 | Screenshot, 1280 px | 2.42 s | 4 px |
 | Video, 640 px, text after clip | 1.39 s | 27 px |
 | Video, 640 px, text before clip | 1.15 s | 16 px |
+| Video, 640 px, clip read ahead (the read itself took 1.05 s, before the request) | 0.46 s | 16 px |
 
-Earlier clips were fully served from the server's cache on every turn (3,800 of 4,400 prompt
-tokens by turn six). The server's own logs put about 0.9 s of each turn in reading the new clip.
-The model sometimes answers `inspect` (zoom) before clicking at 640 px.
+Earlier clips were fully served from the server's cache on every turn (4,250 of 4,400 prompt
+tokens by turn six with read-ahead). The model sometimes answers `inspect` (zoom) before clicking
+at 640 px.
 
 ## Verified and not verified
 
 Verified:
-- Offline tests for the clip container, sampling, session and config: `tests/test_video_session.py`.
+- Offline tests for the clip container, sampling, session, read-ahead and the planner loop in dry
+  run against a mock server: `tests/test_video_session.py` (18 tests).
 - The stream backend on a real display: 50 frames pushed in 5 s with no capture calls.
 - One real-screen dry run through the command line (stream capture, video session, Basalt): the
-  task finished in a single turn, so the multi-turn cache was exercised only on synthetic screens.
+  task finished in a single turn, so the multi-turn cache and read-ahead were exercised only on
+  synthetic screens.
 
 Not verified:
+- Click accuracy on real controls. A first attempt against FixtureApp on the real screen gave no
+  usable result: the window was not in front, and a rerun was stopped part-way. No real-target
+  number exists yet. The synthetic figures above are plain drawn buttons and say little about
+  small or crowded real targets.
+- Read-ahead on a real screen, and how often it overlaps real waiting time.
 - The macOS app with video input (only the command line was run).
 - Live mode (`--live`): nothing has been injected with video input; dry runs only.
 - Any server other than Basalt. `fps` and `max_frames` on the `video_url` part are Basalt's
   fields; another server may ignore or reject them.
-- Accuracy on small real targets. On the dry run above the model pressed the shortcut for Desktop
-  where the task asked for Downloads.
+- On the real dry run the model pressed the shortcut for Desktop where the task asked for Downloads.
 - Windows and Linux capture (the stream backend is macOS only; other systems keep `mss`).
 
 ## Test suite
 
-`pytest`: 557 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from
+`pytest`: 563 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from
 (98e1c32) on the same Mac, with or without a user config. All are in
 `tests/test_chatgpt_provider.py` (the Codex CLI provider); the first is
 `test_login_status_runs_only_the_cli`, where the sign-in status comes back `unknown` and the test

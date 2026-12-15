@@ -568,9 +568,11 @@ class Brain:
         prompt = system_prompt(self.space, pointer=self.pointer is not None and not self.cfg.guide, elements=bool(table),
                                guide=self.cfg.guide)
         messages = [Message("system", prompt), Message("user", context)]
+        ahead = len(getattr(self.provider, "_pending", ()))
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
+            + (f" ({ahead} clip(s) read ahead)" if ahead else "")
         )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
                   elements=len(table) if table else 0)
@@ -834,7 +836,44 @@ class Brain:
                 self.print(f"released held input: {' '.join(e.describe() for e in released)}")
             raise
 
+    async def _observe_loop(self) -> None:
+        """Keep the model's view current while Freefall acts and waits.
+
+        With a provider that can read ahead (`observe`), every screen change
+        is sent as a clip as soon as the screen has been still for a moment,
+        or once a second while it keeps changing. The planner turn that
+        follows then finds the screen already read. One request at a time:
+        the provider declines while a turn is streaming.
+        """
+        observe = getattr(self.provider, "observe", None)
+        wanted = getattr(self.provider, "frames_wanted", 0)
+        if observe is None or not wanted:
+            return
+        seen_t = self.clock.now()  # the first turn reads the screen as it is now
+        noticed: float | None = None
+        while True:
+            await asyncio.sleep(0.05)
+            changed_t = getattr(self.ring, "last_changed_t", None)
+            if changed_t is None or changed_t <= seen_t:
+                noticed = None
+                continue
+            now = self.clock.now()
+            noticed = now if noticed is None else noticed
+            if now - changed_t < 0.2 and now - noticed < 1.0:
+                continue  # still changing: wait for it to settle, but not forever
+            frames = sample_window(self.ring.latest(64), now, count=wanted, fps=getattr(self.provider, "video_fps", 2))
+            if frames and await observe(frames):
+                self._log("observe", frame_seq=frames[-1].seq, ms=getattr(self.provider, "observe_ms", None))
+                seen_t, noticed = changed_t, None
+
     async def _run(self, task: str) -> RunResult:
+        observer = asyncio.create_task(self._observe_loop())
+        try:
+            return await self._run_task(task)
+        finally:
+            observer.cancel()
+
+    async def _run_task(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:
