@@ -119,7 +119,7 @@ class SCKStreamBackend(SCKBackend):
 
     name = "screencapturekit-stream"
 
-    def __init__(self, exclude_bundle_ids: list[str] | None = None, shows_cursor: bool = True, fps: float = 10.0):
+    def __init__(self, exclude_bundle_ids: list[str] | None = None, shows_cursor: bool = False, fps: float = 20.0):
         super().__init__(exclude_bundle_ids, shows_cursor)
         self.fps = fps
         self._lock = threading.Lock()

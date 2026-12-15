@@ -34,6 +34,18 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     }
 
 
+STOP = ("<tool_call>", "<function")
+
+
+def clean_reply(text: str) -> str:
+    """The reply as remembered: without markup the model would imitate next turn."""
+    for mark in (*STOP, "</tool_call>", "</function>", "<parameter"):
+        cut = text.find(mark)
+        if cut >= 0:
+            text = text[:cut]
+    return text.strip() + "\n" if text.strip() else ""
+
+
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
@@ -124,6 +136,10 @@ class OpenAICompatibleProvider:
             payload["stream_options"] = {"include_usage": True}
         if self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort
+        if stream:
+            # Some local chat models slip into their tool-call markup after a
+            # line or two; nothing after that is a command.
+            payload["stop"] = list(STOP)
         return payload
 
     async def observe(self, frames: Sequence[Frame]) -> bool:
@@ -176,7 +192,7 @@ class OpenAICompatibleProvider:
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
         ahead = list(self._pending)  # clips `observe` already had the server read
         # A clip read ahead still shows the screen unless a changed frame came after it.
-        fresh = [] if ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._clip_part(screen)]
+        fresh = [] if not screen or ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._clip_part(screen)]
         image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
         text_part = [{"type": "text", "text": text}] if text else []
         if ahead:
@@ -190,7 +206,7 @@ class OpenAICompatibleProvider:
         self.read_ahead_used = len(ahead)
         user = {"role": "user", "content": parts}
         payload = self._base_payload(user, max_tokens, stream=True)
-        return payload, user, screen[-1].seq
+        return payload, user, screen[-1].seq if screen else self._last_seq
 
     def headers(self) -> dict[str, str]:
         h = {"content-type": "application/json"}
@@ -202,7 +218,9 @@ class OpenAICompatibleProvider:
         return build_payload(self.model, messages, images, max_tokens)
 
     def _request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, dict | None, int]:
-        if self.screen_input == "video" and any(f.seq > 0 for f in images):
+        if self.screen_input == "video" and (any(f.seq > 0 for f in images) or (self._turns and not images)):
+            # No screen frames inside a running session: a text-only turn (the
+            # brain read the app's controls instead of its pixels).
             payload, user, seq = self._video_request(messages, images, max_tokens)
         else:
             payload, user, seq = self.payload(messages, images, max_tokens), None, 0
@@ -255,8 +273,9 @@ class OpenAICompatibleProvider:
             # when the brain stops reading early (a replan): the server has
             # the clip in its cache either way, and the next turn builds on it.
             self._streaming = False
-            if video_turn is not None and reply:
-                self._turns += [video_turn, {"role": "assistant", "content": "".join(reply)}]
+            said = clean_reply("".join(reply))
+            if video_turn is not None and said:
+                self._turns += [video_turn, {"role": "assistant", "content": said}]
                 self._last_seq = max(self._last_seq, video_seq)
                 self._pending = []
                 self._pending_seq = max(self._pending_seq, video_seq)

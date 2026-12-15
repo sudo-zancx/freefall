@@ -1,0 +1,116 @@
+"""Freefall's own pointer and status panel for a run without the Mac app.
+
+The drawing is the app's (`freefall-client overlay`); this starts it and sends
+one JSON line per change. Best effort: with no client built, or after it goes
+away, every call does nothing and the task runs on.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Callable
+
+
+def client_path() -> Path | None:
+    p = Path(__file__).resolve().parents[2] / "app" / "build" / "freefall-client"
+    return p if p.is_file() else None
+
+
+class Overlay:
+    def __init__(self, on_stop: Callable[[], None] | None = None, argv: list[str] | None = None):
+        self.on_stop = on_stop
+        self._proc: subprocess.Popen | None = None
+        self._ids = itertools.count(1)
+        self._asked: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
+        if argv is None:
+            path = client_path() if sys.platform == "darwin" else None
+            argv = [str(path), "overlay"] if path else None
+        if argv is None:
+            return
+        try:
+            self._proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        except OSError:
+            return
+        threading.Thread(target=self._listen, name="freefall-overlay", daemon=True).start()
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _listen(self) -> None:
+        for line in self._proc.stdout:
+            word, *rest = line.split() or [""]
+            if word == "stop" and self.on_stop:
+                self.on_stop()
+            elif word == "answer" and len(rest) == 2:
+                self._answer(rest[0], rest[1] == "yes")
+        for key in list(self._asked):  # the panel is gone: nobody said yes
+            self._answer(key, False)
+
+    def _answer(self, key: str, yes: bool) -> None:
+        loop, fut = self._asked.pop(key, (None, None))
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(yes))
+
+    @property
+    def asking(self) -> bool:
+        return bool(self._asked)
+
+    async def confirm(self, cmd, verdict, seconds: float = 30.0) -> bool:
+        """Ask in the status panel. Only a click on Allow is a yes: no answer,
+        a closed panel and any failure are a no."""
+        from .commands import element_name
+
+        if not self.running:
+            return False
+        key = str(next(self._ids))
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        self._asked[key] = (loop, fut)
+        el = cmd.args.get("element")
+        what = f"Press “{element_name(el)}”?" if cmd.verb == "el_press" and el else f"Run: {cmd.as_written}"
+        self._send(confirm=key, summary=what[:160], seconds=seconds)
+        try:
+            return await asyncio.wait_for(fut, seconds + 2)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            self._asked.pop(key, None)
+
+    def _send(self, **msg) -> None:
+        if not self.running:
+            return
+        try:
+            self._proc.stdin.write(json.dumps(msg) + "\n")
+            self._proc.stdin.flush()
+        except (OSError, ValueError):
+            self._proc = None
+
+    def label(self, label: str, detail: str | None = None) -> None:
+        self._send(label=label, **({"detail": detail} if detail else {}))
+
+    def fly(self, x: float, y: float) -> None:
+        self._send(fly=[float(x), float(y)])
+
+    def say(self, text: str) -> None:
+        self._send(say=text)
+
+    def error(self, text: str) -> None:
+        self._send(error=text)
+
+    def done(self) -> None:
+        self._send(done=True)
+
+    def close(self) -> None:
+        """Close the pipe; the panel leaves by itself once its text was readable."""
+        if self._proc is not None:
+            try:
+                self._proc.stdin.close()
+            except OSError:
+                pass

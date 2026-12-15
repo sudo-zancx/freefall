@@ -40,66 +40,46 @@ struct PillFrameKey: PreferenceKey {
     }
 }
 
-/// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+/// Everything drawn on one screen: ink, click ripple, Freefall's pointer, status panel.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    /// Height of the menu bar (and notch) on this screen.
+    var topInset: CGFloat = 0
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
     var body: some View {
         let pose = model.pose
         let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
-                Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
-                    }
-                }
-                .allowsHitTesting(false)
-            }
             if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
+                let k = min(1, max(0, (pose.time - r.time) / 0.28))
+                Circle().stroke(Theme.Palette.pointer, lineWidth: 1.5)
+                    .frame(width: 22, height: 22)
+                    .scaleEffect(0.35 + 0.65 * k)
+                    .opacity(0.6 * (1 - k))
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
-                if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
+                if model.pointerShown {
+                    BuddyView(state: model.state, pressed: model.ripple.map { pose.time - $0.time < 0.09 } ?? false)
+                        .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                         .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
+                StatusPanel(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .frame(width: size.width, alignment: .center)
+                    .padding(.top, topInset + 8)
             }
         }
         .coordinateSpace(name: "overlay")
@@ -183,24 +163,6 @@ struct InkLayer: View {
     }
 }
 
-/// Confirmation pill when a confirm is pending, else the label pill.
-struct PillContent: View {
-    @ObservedObject var model: BuddyModel
-    let time: Double
-    var body: some View {
-        Group {
-            if let c = model.confirm {
-                ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
-                            onApprove: { model.answerConfirm(true) }, onCancel: { model.answerConfirm(false) })
-                    .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
-            }
-        }
-        .animation(Theme.Motion.snappy, value: model.state)
-    }
-}
-
 /// Owns the overlay windows and steps the model at 60 Hz.
 public final class OverlayController {
     public let model: BuddyModel
@@ -254,7 +216,8 @@ public final class OverlayController {
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size,
+                                                              topInset: max(24, screen.frame.maxY - screen.visibleFrame.maxY)))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)

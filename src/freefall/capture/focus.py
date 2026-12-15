@@ -25,29 +25,47 @@ def clamp(rect: tuple[float, float, float, float], display: DisplayGeometry) -> 
     return x0, y0, x1 - x0, y1 - y0
 
 
-def front_window(display: DisplayGeometry) -> tuple[str, tuple[float, float, float, float]] | None:
-    """(app name, rectangle in global points) of the front app's top window on
-    `display`, or None: no such window, another system, or the lookup failed."""
+def on_display(rect: tuple[float, float, float, float], displays) -> tuple | None:
+    """(clamped rect, display) for the display holding the middle of `rect`, or None."""
+    x, y, w, h = rect
+    cx, cy = x + w / 2, y + h / 2
+    for d in displays:
+        if d.x <= cx < d.x + d.width_pt and d.y <= cy < d.y + d.height_pt:
+            clamped = clamp(rect, d)
+            return (clamped, d) if clamped else None
+    return None
+
+
+def front_window(display: DisplayGeometry) -> tuple | None:
+    """(app name, rectangle in global points, its display, the app's pid) of
+    the front window, or None: no such window, another system, or the lookup
+    failed. The window may be on another display than `display`: the task
+    follows the front app, not the screen it started on.
+
+    Front means first in the window server's front-to-back order. A process
+    with no run loop gets a stale answer from NSWorkspace's frontmost app."""
     if sys.platform != "darwin":
         return None
     try:
-        import Quartz
-        from AppKit import NSWorkspace
+        import os
 
-        app = NSWorkspace.sharedWorkspace().frontmostApplication()
-        if app is None:
-            return None
-        pid = app.processIdentifier()
+        import Quartz
+
+        from .displays import list_displays
+
+        displays = list_displays() or [display]
         windows = Quartz.CGWindowListCopyWindowInfo(
             Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID
         )
         for w in windows or []:  # front to back
-            if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer") != 0:
+            if w.get("kCGWindowLayer") != 0 or w.get("kCGWindowOwnerPID") == os.getpid():
+                continue
+            if float(w.get("kCGWindowAlpha", 1.0)) <= 0.05:
                 continue
             b = w["kCGWindowBounds"]
-            rect = clamp((float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"])), display)
-            if rect:
-                return str(app.localizedName() or ""), rect
+            found = on_display((float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"])), displays)
+            if found:
+                return str(w.get("kCGWindowOwnerName") or ""), found[0], found[1], int(w.get("kCGWindowOwnerPID") or 0)
     except Exception:
         return None
     return None

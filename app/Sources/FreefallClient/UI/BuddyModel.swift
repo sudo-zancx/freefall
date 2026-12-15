@@ -102,7 +102,13 @@ public final class BuddyModel: ObservableObject {
         didSet {}
     }
 
-    public var followPointer = true
+    /// Off: the pointer is Freefall's own. It stays where it last acted and
+    /// never trails the user's.
+    public var followPointer = false
+    /// The pointer is on screen only while there is something to show with it.
+    public var pointerShown: Bool { state == .working || state == .waiting || flight != nil || hasActed && state == .thinking || holdUntil != nil }
+    /// True once this task has moved the pointer.
+    public private(set) var hasActed = false
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
@@ -141,6 +147,7 @@ public final class BuddyModel: ObservableObject {
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
+        if s == .idle || s == .done { hasActed = false }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
@@ -204,6 +211,7 @@ public final class BuddyModel: ObservableObject {
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
         holdUntil = nil
+        hasActed = true
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
@@ -211,7 +219,7 @@ public final class BuddyModel: ObservableObject {
             return
         }
         flight = Flight.plan(from: pose.tip, to: target, at: t)
-        if let then, let f = flight { landing.append((f.startTime + f.duration + 0.05, then)) }
+        if let then, let f = flight { landing.append((f.startTime + f.duration, then)) }
     }
 
     /// Async variant for the executor: returns once the Drop has landed.

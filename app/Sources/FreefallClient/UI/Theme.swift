@@ -14,6 +14,8 @@ public enum Theme {
 
     public enum Palette {
         public static let canopy = dynamic(0xFF6233, 0xFF7246)
+        /// Freefall's pointer.
+        public static let pointer = dynamic(0xFF5A26, 0xFF6A3A)
         public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
         public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
         public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
@@ -95,11 +97,11 @@ public enum Theme {
         public static let tipToCenter = CGSize(width: 13, height: 13)
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
-        public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) }
-        public static func arcLift(_ d: CGFloat) -> CGFloat { min(d * 0.22, 110) }
-        public static let trailSamples = 12
+        public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 4200, 0.06), 0.20) }
+        public static func arcLift(_ d: CGFloat) -> CGFloat { min(d * 0.05, 18) }
+        public static let trailSamples = 4
         public static let trailStep: Double = 0.022
-        public static let maxTilt: Double = 40
+        public static let maxTilt: Double = 0
         public static let pillGap: CGFloat = 22
     }
 

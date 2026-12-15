@@ -331,7 +331,7 @@ struct OnboardingView: View {
                         Circle().stroke(P.canopy.opacity(0.35 - Double(i) * 0.1), lineWidth: 2)
                             .frame(width: 70 + CGFloat(i) * 34, height: 70 + CGFloat(i) * 34)
                     }
-                    BuddyView(state: .listening, micLevel: 0.5).scaleEffect(2.2)
+                    BuddyView(state: .listening).scaleEffect(2.2)
                 }
             case .screen:
                 ZStack {
@@ -380,7 +380,7 @@ struct OnboardingView: View {
                         Circle().stroke(P.canopy.opacity(0.3 - Double(i) * 0.12), lineWidth: 2)
                             .frame(width: 96 + CGFloat(i) * 40, height: 96 + CGFloat(i) * 40)
                     }
-                    BuddyView(state: .listening, micLevel: 0.4).scaleEffect(2.4)
+                    BuddyView(state: .listening).scaleEffect(2.4)
                     if replied {
                         Text("Hi. I'm here when you need me.")
                             .font(T.bubble).foregroundStyle(P.ink)

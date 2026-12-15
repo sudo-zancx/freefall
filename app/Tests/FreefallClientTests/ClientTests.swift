@@ -546,12 +546,12 @@ import Testing
         let s = CGPoint(x: 100, y: 500), t = CGPoint(x: 700, y: 500)
         let f = Flight.plan(from: s, to: t, at: 0)
         #expect(f.control.y < 500)  // over, never under
-        #expect(f.duration >= 0.55 && f.duration <= 1.2)
+        #expect(f.duration >= 0.06 && f.duration <= 0.20)  // a glance, never a wait
         let end = f.pose(at: f.duration)
         #expect(abs(end.point.x - 700) < 0.01 && abs(end.point.y - 500) < 0.01)
         let mid = f.pose(at: f.duration / 2)
         #expect(mid.point.y < 500)
-        #expect(abs(mid.scale - 1.12) < 0.01)
+        #expect(mid.scale == 1)
         #expect(abs(mid.tilt) <= Theme.Buddy.maxTilt)
         #expect(!f.trail(at: f.duration / 2).isEmpty)
         #expect(f.trail(at: f.duration + 0.1).isEmpty)

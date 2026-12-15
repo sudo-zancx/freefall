@@ -47,20 +47,39 @@ class ChangeGate:
     """Keep a frame when it differs enough from the last kept frame, or when
     `heartbeat_s` has passed so the model never works from a stale view."""
 
-    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0):
+    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0, fine_pixels: int = 60):
         self.threshold = threshold
         self.heartbeat_s = heartbeat_s
+        # A small change (a typed word, a label that changed) moves the
+        # thumbnail score by far less than `threshold`, so it also counts as a
+        # change when at least this many full-size pixels differ. A blinking
+        # text caret is about 35 pixels; one typed letter with the caret's
+        # move is over 100. 0 turns the fine check off.
+        self.fine_pixels = fine_pixels
         self.last_thumb: Image.Image | None = None
+        self.last_gray: Image.Image | None = None
         self.last_kept_t: float | None = None
+
+    def _fine_change(self, gray: Image.Image) -> bool:
+        last = self.last_gray
+        if not self.fine_pixels or last is None or last.size != gray.size:
+            return False
+        differing = ImageChops.difference(last, gray).point(lambda v: 255 if v > 24 else 0).histogram()[255]
+        return differing >= self.fine_pixels
 
     def check(self, img: Image.Image, t: float) -> tuple[bool, bool, float]:
         """Return (keep, changed, score)."""
         th = thumbnail(img)
         score = diff_score(self.last_thumb, th)
         changed = score >= self.threshold
+        gray = None
+        if not changed and self.fine_pixels:
+            gray = img.convert("L")
+            changed = self._fine_change(gray)
         heartbeat = self.last_kept_t is None or (t - self.last_kept_t) >= self.heartbeat_s
         keep = changed or heartbeat
         if keep:
             self.last_thumb = th
+            self.last_gray = (gray if gray is not None else img.convert("L")) if self.fine_pixels else None
             self.last_kept_t = t
         return keep, changed, score

@@ -26,6 +26,7 @@ MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
 TEXT_KEYS = ("title", "label", "placeholder", "id", "value")
+FIELDS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
 ACTIONABLE = {
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
     "AXDisclosureTriangle", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCell", "AXRow",
@@ -54,6 +55,9 @@ class ElementTable:
     elements: dict[int, dict]
     truncated: bool = False
     t: float = field(default_factory=time.monotonic)
+    # A name that is not in this table may still be looked up when the step
+    # runs (a window an earlier line of the same reply opens).
+    late: bool = False
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -63,6 +67,42 @@ class ElementTable:
 
     def fits(self, width: int, height: int) -> bool:
         return (self.width, self.height) == (width, height)
+
+    def find(self, name: str, kind: str) -> list[int]:
+        """Ids of the elements called `name` that `kind` (el_press, el_type,
+        el_focus) can act on. Exact name, case aside: a near match could be
+        another control. Controls made for the action win over the rest."""
+        want = " ".join(name.split()).casefold()
+        hits = [n for n, el in self.elements.items()
+                if el.get("role") != "AXStaticText" and " ".join(element_name(el).split()).casefold() == want]
+        fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]
+        return fit or hits
+
+    def named_lines(self, space: str = "pixels") -> list[str]:
+        """`button "Equals"`: elements by the name the model uses for them.
+        An id and a place are given only where the name is missing or shared.
+        (Ids next to names like "1" and "2" get mixed up.)"""
+        out = []
+        for n, el in self.elements.items():
+            name, role = element_name(el), element_role(el)
+            if el.get("role") == "AXStaticText":
+                out.append(f"shows {quote(str(el.get('value') or name)[:PROMPT_VALUE_CHARS])}")
+                continue
+            kind = "el_type" if el.get("role") in FIELDS else "el_press"
+            if name and len(name) <= PROMPT_VALUE_CHARS and self.find(name, kind) == [n]:
+                line = f"{role} {quote(name)}"
+            else:
+                cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+                if space == "norm1000":
+                    cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))
+                line = f"#{n} {role}" + (f" {quote(name[:PROMPT_VALUE_CHARS])}" if name else "") + f" @{cx},{cy}"
+            value = el.get("value")
+            if value and value != name:
+                line += " = " + quote(value[:PROMPT_VALUE_CHARS])
+            if el.get("enabled") is False:
+                line += " (disabled)"
+            out.append(line)
+        return out
 
     def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.

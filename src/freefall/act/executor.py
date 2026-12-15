@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ..clock import SessionClock
-from ..commands import ELEMENT_VERBS, Command
+from ..commands import ELEMENT_VERBS, Command, element_name
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
@@ -24,6 +25,31 @@ class ExecResult:
     error: str | None = None
 
 
+def open_locally(target: str) -> str | None:
+    """Launch or bring forward an app by name, or open a folder. None on success."""
+    import os
+    import subprocess
+    import sys
+
+    if sys.platform != "darwin":
+        return "open is only available on macOS here"
+    target = target.strip()
+    path = os.path.expanduser(target)
+    if target.startswith(("~", "/")):
+        if not os.path.isdir(path):
+            return f"no such folder: {target}"
+        argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
+    elif target.startswith("-") or "/" in target or ":" in target:
+        return "open takes an app name or a folder"
+    else:
+        argv = ["/usr/bin/open", "-a", target]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    except Exception as exc:
+        return f"open failed: {exc}"
+    return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
+
+
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
         self.backend = backend
@@ -31,20 +57,73 @@ class Executor:
         self.killswitch = killswitch or KillSwitch()
         self.live = live
         self.held = HeldState()
+        # A run with no app client (the command line) does these itself:
+        self.local_elements = None  # ax_table.LocalElements: `press #N` acts on the control itself
+        self._keys_t = 0.0  # when the last key event was posted (monotonic)
+        self.overlay = None  # overlay.Overlay: shows each action where it happens
+        self.local_open = False  # `open "App"` launches or activates the app
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
         if cmd.verb in ELEMENT_VERBS:
-            # Only a client that sent the element table can act on its ids.
-            res.error = "element commands need a client with an element table"
+            if self.local_elements is None:
+                # Only a client that sent the element table can act on its ids.
+                res.error = "element commands need a client with an element table"
+                return res
+            el, n = cmd.args["element"], cmd.args["el"]
+            if not n:  # a control that was not on screen when the line was written
+                if not self.live:
+                    return res
+                found = await self.local_elements.resolve(element_name(el), cmd.verb)
+                if isinstance(found, str):
+                    res.error = found
+                    return res
+                n, el, frame = found
+            x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+            # Accessibility calls can overtake key events still in the app's queue.
+            behind = 0.06 - (time.monotonic() - self._keys_t)
+            if self.live and behind > 0:
+                await asyncio.sleep(behind)
+            why: str | None = "unsupported"
+            if self.live and not self.killswitch.stopped:
+                self._show(x, y, frame)
+                why = await asyncio.to_thread(self.local_elements.act, n, cmd.verb)
+                if why and why != "unsupported":
+                    res.error = why
+                    return res
+            if why is None:
+                res.posted_t, res.injected = self.clock.now(), True
+                await asyncio.sleep(0.02)  # keeps the order of quick presses visible and gives the app a beat
+            else:
+                # No accessibility action on this control: a real click on its centre.
+                click = Command("click", {"x": x, "y": y, "button": "left", "count": 1}, cmd.raw, cmd.index)
+                res = await self.execute(click, frame)
+            if cmd.verb == "el_type" and res.error is None:
+                typed = await self.execute(Command("type", {"text": cmd.args["text"]}, cmd.raw, cmd.index), frame)
+                res.events += typed.events
+                res.error, res.posted_t, res.injected = typed.error, typed.posted_t, typed.injected
+                if res.error is None and self.live:
+                    await self.local_elements.typed(n, cmd.args["text"])
+            res.command = cmd
             return res
         if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Freefall app client.
-            res.error = "open needs the Freefall app client"
+            if not self.local_open:
+                # Opening apps and folders is done by the Freefall app client.
+                res.error = "open needs the Freefall app client"
+                return res
+            name = cmd.args.get("text", "")
+            res.posted_t = self.clock.now()  # the app can be on screen before `open` returns
+            res.error = await asyncio.to_thread(open_locally, name)
+            if res.error is None and self.local_elements is not None:
+                # The next line may type: never before the app is really in front.
+                res.error = await self.local_elements.app_in_front(name)
+            res.injected = res.error is None
             return res
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res
+        if self.live and cmd.verb in {"click", "double", "drag", "move", "scroll"} and "x" in cmd.args:
+            self._show(cmd.args["x"], cmd.args["y"], frame)
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
@@ -58,9 +137,15 @@ class Executor:
             raise
         if res.error:
             self.release_all()
+        if cmd.verb in {"type", "press", "hold"}:
+            self._keys_t = time.monotonic()
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
         return res
+
+    def _show(self, x: float, y: float, frame: Frame | None) -> None:
+        if self.overlay is not None and frame is not None:
+            self.overlay.fly(*Mapping.for_frame(frame).to_global(x, y))
 
     async def _post_events(self, res: ExecResult) -> None:
         prev: OSEvent | None = None

@@ -50,12 +50,14 @@ class Capturer:
     def capture_once(self) -> Frame | None:
         t = self.clock.now()
         t0 = time.monotonic()
-        display, focus = self.display, None
+        display, focus, focus_pid = self.display, None, 0
         found = self.view(display) if self.view else None
         if found:
             # Grab the display at its own size and keep the region, so the
             # region's pixels are not thrown away by fitting the whole screen.
-            name, (x, y, w, h) = found
+            name, (x, y, w, h) = found[0], found[1]
+            display = found[2] if len(found) > 2 else display  # the window's own display
+            focus_pid = found[3] if len(found) > 3 else 0
             full = self.backend.grab(display, int(max(display.width_pt, display.height_pt) * display.scale))
             k = full.width / display.width_pt
             img = full.crop((round((x - display.x) * k), round((y - display.y) * k),
@@ -87,7 +89,7 @@ class Capturer:
             changed=changed,
             diff=round(score, 2),
             meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name,
-                  **({"focus": focus} if focus is not None else {})},
+                  **({"focus": focus, "focus_pid": focus_pid} if focus is not None else {})},
         )
         self.ring.push(frame)
         if self.on_frame:

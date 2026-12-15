@@ -62,6 +62,7 @@ usage: freefall-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   elements      print the element table the client sends; act on it by id
+  overlay       draw Freefall's pointer and status panel from JSON lines on stdin
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   doctor        check permissions and displays
 """
@@ -119,6 +120,8 @@ case "doctor":
     Doctor.run()
 case "connect":
     Connect.run(args)
+case "overlay":
+    OverlayBridge.run(args)
 case "overlay-demo":
     OverlayDemo.run(args)
 case "-h", "--help", "help":

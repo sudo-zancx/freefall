@@ -509,19 +509,32 @@ async def _run_async(args, cfg: Config) -> int:
         tele.close()
         return 2
     ring = FrameRing(cfg.ring_size)
+    video = getattr(cfg, "screen_input", "image") == "video"
+    capture_fps = max(cfg.fps, 20.0) if video else cfg.fps  # a stream costs nothing to poll; 4 fps blurs when the screen went quiet
     capturer = Capturer(
-        backend, display, clock, ring, fps=cfg.fps, max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality,
+        backend, display, clock, ring, fps=capture_fps, max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality,
         gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
         view=_capture_view(cfg),
     )
     unit = "px" if sys.platform == "win32" else "pt"
     out(f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
-        f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated")
+        f"@{display.scale:g}x, <= {cfg.max_edge} px, {capture_fps:g} fps max, change-gated")
     capturer.start()
 
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
+    local_elements = None
+    if video and sys.platform == "darwin" and getattr(cfg, "video_focus", "window") == "window":
+        from .act.ax import is_trusted
+        from .act.ax_table import LocalElements
+
+        executor.local_open = True
+        if is_trusted():
+            # Exact control positions from accessibility: the model picks, it does not aim.
+            local_elements = LocalElements(ring)
+            executor.local_elements = local_elements
+            out("elements: reading the front app's accessibility tree each turn")
     gate = SafetyGate(decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                       confirm=terminal_confirm, live=live,
                       confirmations=cfg.confirmations and not getattr(args, "no_confirm", False))
@@ -532,11 +545,24 @@ async def _run_async(args, cfg: Config) -> int:
         provider=provider, decider=decider, ring=ring, executor=executor, gate=gate, clock=clock,
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out, cursor=cursor_position,
         ax_chain=None if sys.platform == "win32" else element_chain,
+        elements=local_elements,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                            frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                            coordinate_space=cfg.coordinate_space,
-                           dry_run=not live, show_events=not args.quiet),
+                           dry_run=not live, show_events=not args.quiet,
+                           # Video input acts in quick batches: wait for the screen to go quiet
+                           # before the next look, and never take done on trust.
+                           done_needs_look=video, text_turns=video, settle_quiet_s=0.12 if video else 0.0),
     )
+
+    overlay = None
+    if live and video:
+        from .overlay import Overlay
+
+        overlay = Overlay(on_stop=lambda: killswitch.trigger("Stop pressed"))
+        brain.overlay = executor.overlay = overlay
+        if overlay.running:
+            gate.confirm = overlay.confirm  # asked where the user is looking, not in this terminal
 
     monitor = None
     if not args.no_tap:
@@ -545,7 +571,9 @@ async def _run_async(args, cfg: Config) -> int:
         loop = asyncio.get_running_loop()
         monitor = UserInputMonitor(
             killswitch,
-            on_user_input=(lambda kind: loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
+            # The click that answers the panel's question is not the user taking over.
+            on_user_input=(lambda kind: None if overlay is not None and overlay.asking else
+                           loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
         brain.user_idle = monitor.idle_for
@@ -580,12 +608,20 @@ async def _run_async(args, cfg: Config) -> int:
             return 2
         out(f"task: {task_text}")
         result = await brain.run(task_text)
+        if overlay is not None:
+            if result.status in ("done", "asked"):
+                overlay.done()
+                overlay.say(result.summary)
+            else:
+                overlay.error("Stopped" if result.status == "stopped" else "Couldn't finish")
     except KeyboardInterrupt:
         killswitch.trigger("Ctrl+C")
         raise
     finally:
         executor.release_all()
         capturer.stop()
+        if overlay is not None:
+            overlay.close()
         if monitor:
             monitor.stop()
         if voice_task:

@@ -98,13 +98,27 @@ How to answer:
 - If what the user asks about is not on screen, say so and say where to look.
 """
 
+NAMED_PROMPT = """
+Controls by name (each turn lists the front app's controls and the texts it shows):
+press "Name"              (press the button, link, checkbox, tab or menu item called Name)
+type in "Field" "text"    (focus the field called Field and type; a one-line field's old text is replaced)
+focus "Field"             (focus it)
+- Buttons are pressed (press "7"), never typed. type in is for text fields only.
+- No line break inside type text: to submit, write press return on its own line.
+- Use the names exactly as listed. Prefer them over coordinates: they are instant and never miss.
+- A control listed as #N has no name of its own: write press #N or type #N "text".
+- You may name controls of a window that an earlier line of the same reply opens: each step waits for its control.
+- If a step fails, the steps after it are skipped and you see the app again.
+"""
+
 GUIDE_ELEMENT_PROMPT = """
 Element ids (this turn lists the app's accessibility elements as #N):
 point #N "label"          (point at element #N; exact, use it whenever the element is in the list)
 """
 
 
-def system_prompt(space: str = "pixels", *, pointer: bool = False, elements: bool = False, guide: bool = False) -> str:
+def system_prompt(space: str = "pixels", *, pointer: bool = False, elements: bool = False, guide: bool = False,
+                  named: bool = False) -> str:
     """The planner prompt in the coordinate space the model writes.
 
     pointer: add the `point "..."` line. Its instruction carries no
@@ -119,7 +133,7 @@ def system_prompt(space: str = "pixels", *, pointer: bool = False, elements: boo
             prompt = prompt.replace("radius R around X Y", "radius R (on the grid) around X Y")
     if guide:
         return prompt + (GUIDE_ELEMENT_PROMPT if elements else "")
-    return prompt + (ELEMENT_PROMPT if elements else "") + (POINT_PROMPT if pointer else "")
+    return prompt + ((NAMED_PROMPT if named else ELEMENT_PROMPT) if elements else "") + (POINT_PROMPT if pointer else "")
 
 
 def build_context(

@@ -52,7 +52,7 @@ public struct Flight: Equatable, Sendable {
         while angle < -180 { angle += 360 }
         let w = sin(.pi * u)
         let tilt = max(-Theme.Buddy.maxTilt, min(Theme.Buddy.maxTilt, angle * w))
-        return (point(e), tilt, 1 + 0.12 * w)
+        return (point(e), tilt, 1)
     }
 
     /// Trail samples behind the Drop: (point, diameter, opacity), newest first.

@@ -272,6 +272,50 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
+_NAMED = re.compile(r'"([^"]{1,200})"\s*$')
+_NAMED_TYPE = re.compile(r'(?:in|into)\s+"([^"]{1,200})"\s*:?\s*(".*")\s*$', re.S)
+
+
+def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed | None:
+    """`press "Equals"`, `type in "Search" "tea"`, `focus "Search"`: an element
+    by its name. None when the line is not of this form."""
+    if elements is None:
+        return None
+    if verb == "type":
+        m = _NAMED_TYPE.match(rest)
+        if not m:
+            if re.match(r'(?:in|into)\s+"[^"]*"\s*$', rest):  # never type the words `in "1"` into the app
+                return Rejected(raw=raw, reason='type in "Field" needs the text too: type in "Field" "text". '
+                                'To push a button write press "Name"', index=index)
+            return None
+        name, tail = m.group(1), " " + m.group(2)
+        kind = "el_type"
+    else:
+        m = _NAMED.match(rest)
+        if not m:
+            return None
+        name, tail = m.group(1), ""
+        kind = "el_focus" if verb == "focus" else "el_press"
+    hits = elements.find(name, kind)
+    if len(hits) == 1:
+        got = _element_line(verb, verb, verb, f"#{hits[0]}{tail}", raw, index, elements)
+        if isinstance(got, Command):
+            got.source = raw
+        return got
+    if hits:
+        return Rejected(raw=raw, reason=f"{len(hits)} elements are called {quote(name)}: use #N from the list", index=index)
+    if not getattr(elements, "late", False):
+        return Rejected(raw=raw, reason=f"no element called {quote(name)} in the list", index=index)
+    # Not on screen yet: the executor looks it up when this step's turn comes.
+    el = {"role": "AXTextField" if kind == "el_type" else "AXButton", "title": name, "x": 0, "y": 0, "w": 1, "h": 1}
+    args: dict[str, Any] = {"el": 0, "element": el, "table": None}
+    if kind == "el_type":
+        args["text"] = _unquote(tail.strip())
+        if not args["text"] or len(args["text"]) > MAX_TYPE_CHARS:
+            return Rejected(raw=raw, reason="type needs text of a sensible length", index=index)
+    return Command(kind, args, raw, index)
+
+
 def _ink_line(verb: str, verb_word: str, rest: str, raw: str, index: int, in_bounds) -> Parsed | None:
     """`circle X Y R`, `arrow X1 Y1 X2 Y2`, `highlight X Y W H`, `clear`.
     A line that does not start with a number ("Circle the total") is prose."""
@@ -345,6 +389,11 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if not sub or sub.group(1).lower() not in INK_VERBS:
             return None if m.group(1)[0].isupper() else bad("ink needs circle, arrow, highlight or clear")
         verb, rest = sub.group(1).lower(), sub.group(2).strip()
+
+    if verb in {"press", "click", "type", "focus"} and '"' in rest:
+        named = _named_line(verb, rest, raw, index, elements)
+        if named is not None:
+            return named
 
     if verb == "focus" or (verb in {"press", "click", "type", "point"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)

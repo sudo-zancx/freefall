@@ -394,6 +394,32 @@ def test_a_window_is_clipped_to_its_display_and_slivers_are_ignored():
     assert clamp((-2000.0, 0.0, 500.0, 500.0), d) is None  # on another display
 
 
+def test_the_view_follows_a_window_to_another_display():
+    from freefall.capture.capturer import Capturer
+    from freefall.capture.focus import on_display
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    from freefall.types import DisplayGeometry
+
+    main = DisplayGeometry(1, 0.0, 0.0, 1920.0, 1080.0, 1.0)
+    side = DisplayGeometry(3, -1080.0, -424.0, 1080.0, 1920.0, 1.0)
+    rect, d = on_display((510.0, 494.0, 230.0, 408.0), [side, main])
+    assert d is main and rect == (510.0, 494.0, 230.0, 408.0)
+    assert on_display((5000.0, 0.0, 300.0, 300.0), [side, main]) is None
+    grabbed = []
+
+    class Backend:
+        name = "fake"
+
+        def grab(self, disp, max_edge):
+            grabbed.append(disp.display_id)
+            return Image.new("RGB", (int(disp.width_pt), int(disp.height_pt)), (9, 9, 9))
+
+    view = lambda _d: ("Calculator", rect, main)
+    f = Capturer(Backend(), side, SessionClock(), FrameRing(), view=view).capture_once()  # started on the side display
+    assert grabbed == [1] and (f.width, f.height) == (230, 408) and f.display.x == 510.0
+
+
 def test_only_video_input_follows_the_front_window():
     from freefall.cli import _capture_view
 
@@ -403,3 +429,63 @@ def test_only_video_input_follows_the_front_window():
     assert _capture_view(cfg) is not None
     cfg.video_focus = "screen"
     assert _capture_view(cfg) is None
+
+
+# ------------------------------------------------- acting in batches, live
+def test_small_changes_count_but_a_blinking_caret_does_not():
+    from PIL import ImageDraw
+
+    from freefall.capture.gate import ChangeGate
+
+    base = Image.new("RGB", (420, 372), (255, 255, 255))
+    gate = ChangeGate()
+    assert gate.check(base, 0.0)[:2] == (True, True)
+    caret = base.copy()
+    ImageDraw.Draw(caret).rectangle([30, 95, 31, 111], fill=(0, 0, 0))  # 2 x 17 px
+    assert gate.check(caret, 0.1)[:2] == (False, False)
+    typed = base.copy()
+    ImageDraw.Draw(typed).rectangle([30, 97, 52, 108], fill=(0, 0, 0))  # a short word
+    keep, changed, score = gate.check(typed, 0.2)
+    assert (keep, changed) == (True, True) and score < gate.threshold  # the thumbnail alone would miss it
+    assert ChangeGate(fine_pixels=0).check(base, 0.0)[1] and not ChangeGate(fine_pixels=0).last_gray
+
+
+def test_done_in_the_same_reply_as_an_action_waits_for_one_more_look(live):
+    seen, state = live
+    state["replies"] = ['click 250 500\ndone "clicked"\n', 'done "clicked, and the view shows it"\n']
+    brain, backend, _ = brain_on(video_provider(), dry_run=False, done_needs_look=True, app_response_timeout_s=0.05, early_done_threshold=None)
+    result = asyncio.run(brain.run("press the button"))
+    assert result.turns == 2 and result.summary == "clicked, and the view shows it"
+    turns = [b for b in seen if b["stream"]]
+    assert "before seeing its result" in turns[1]["messages"][-1]["content"][0]["text"]
+    assert sum(e.kind == "mouse_down" for e in backend.posted) == 1  # the click is not repeated
+
+
+def test_done_on_its_own_is_taken_at_once(live):
+    seen, state = live
+    state["replies"] = ['done "nothing to do"\n']
+    brain, _, _ = brain_on(video_provider(), dry_run=False, done_needs_look=True)
+    result = asyncio.run(brain.run("check"))
+    assert result.turns == 1 and len([b for b in seen if b["stream"]]) == 1
+
+
+def test_settle_waits_for_the_screen_to_go_quiet(live):
+    brain, _, show = brain_on(video_provider(), dry_run=False, settle_quiet_s=0.15, app_response_timeout_s=0.5)
+
+    async def go():
+        brain._last_dispatch_t = brain.clock.now()
+        await asyncio.sleep(0.01)
+        show((10, 10, 10))  # the reaction to the first action
+        t0 = brain.clock.now()
+
+        async def more():
+            await asyncio.sleep(0.08)
+            show((90, 90, 90))  # the reaction to the second
+
+        later = asyncio.create_task(more())
+        await brain._settle()
+        await later
+        return brain.clock.now() - t0
+
+    waited = asyncio.run(go())
+    assert 0.2 <= waited < 0.6  # past the second change plus the quiet time, well short of the 1 s bound
