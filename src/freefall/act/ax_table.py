@@ -58,6 +58,22 @@ def to_frame(rect, view, width: int, height: int) -> tuple[int, int, int, int] |
     return round((x - vx) * kx), round((y - vy) * ky), max(1, round(w * kx)), max(1, round(h * ky))
 
 
+ROWS = {"AXRow", "AXCell"}
+
+
+def _first_text(AS, elem, limit: int = 12) -> str | None:
+    """A row's name is the first text in it."""
+    queue = list(_attr(AS, elem, "AXChildren") or [])
+    while queue and limit > 0:
+        e, limit = queue.pop(0), limit - 1
+        if _attr(AS, e, "AXRole") in ("AXStaticText", "AXTextField"):
+            v = _attr(AS, e, "AXValue")
+            if isinstance(v, str) and v.strip():
+                return " ".join("".join(c for c in v if c.isprintable()).split())[:80]
+        queue.extend(_attr(AS, e, "AXChildren") or [])
+    return None
+
+
 def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable | None:
     """The actionable elements of app `pid` that lie inside `frame`'s view."""
     d = frame.display
@@ -96,6 +112,13 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                         v = _attr(AS, elem, attr)
                         if isinstance(v, (str, int, float)) and str(v).strip():
                             el[key] = " ".join(str(v).split())[:200]
+                    if not any(k in el for k in ("title", "label", "placeholder")):
+                        if role in ROWS:
+                            text = _first_text(AS, elem)
+                            if text:
+                                el["title"] = text
+                        elif _attr(AS, elem, "AXSubrole") == "AXSearchField":
+                            el["title"] = "Search"
                     if _attr(AS, elem, "AXEnabled") is False:
                         el["enabled"] = False
                     out[len(out) + 1] = el
@@ -105,6 +128,19 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 queue.extend(list(children))
     except Exception:
         return None
+    def inside(a: dict, b: dict) -> bool:
+        cx, cy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
+        return b["x"] <= cx <= b["x"] + b["w"] and b["y"] <= cy <= b["y"] + b["h"]
+
+    # A row, the cell in it and the text in that are one thing to a person.
+    rows = [el for el in out.values() if el["role"] == "AXRow" and el.get("title")]
+    for n in [n for n, el in out.items() if el["role"] == "AXCell" and any(r["title"] == el.get("title") and inside(el, r) for r in rows)]:
+        del out[n]
+    if rows:
+        kept = list(out)
+        refs = {i: refs[n] for i, n in enumerate(kept, 1)}
+        out = {i: out[n] for i, n in enumerate(kept, 1)}
+        texts = [t for t in texts if not any(r["title"] == t["value"] and inside(t, r) for r in rows)]
     for t in texts:  # after the controls, so their numbers stay put when a text comes or goes
         if len(out) < MAX_ELEMENTS:
             out[len(out) + 1] = t
@@ -112,6 +148,8 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
         return None
     table = ElementTable(f"local-{frame.seq}", frame.seq, frame.width, frame.height, out, truncated=bool(queue))
     table.late = True
+    title = _attr(AS, root, "AXTitle")
+    table.title = "".join(c for c in title if c.isprintable())[:80] if isinstance(title, str) else ""
     table.refs = refs  # the live elements behind the numbers, for `LocalElements.act`
     return table
 
@@ -177,6 +215,8 @@ class LocalElements:
                     # Typing replaces a one-line field, so a repeated step does no harm.
                     all_of_it = AS.AXValueCreate(AS.kAXValueCFRangeType, (0, len(old.encode("utf-16-le")) // 2))
                     AS.AXUIElementSetAttributeValue(elem, "AXSelectedTextRange", all_of_it)
+            elif el["role"] == "AXRow":
+                err = AS.AXUIElementSetAttributeValue(elem, "AXSelected", True)
             elif el["role"] in PRESSABLE:
                 err = AS.AXUIElementPerformAction(elem, "AXPress")
             else:
@@ -229,6 +269,30 @@ class LocalElements:
             if time.monotonic() >= deadline:
                 return "no such control in the front window" + (f"; it has: {', '.join(near)}" if near else "")
             await asyncio.sleep(0.04)
+
+    def menu(self, path: str) -> str | None:
+        """Press a menu bar command of the app this reply works in: "File > New".
+        Nothing opens on screen. None on success, else what is there instead."""
+        try:
+            import ApplicationServices as AS
+        except Exception:
+            return "menus need Accessibility"
+        app = AS.AXUIElementCreateApplication(self._pid)
+        AS.AXUIElementSetMessagingTimeout(app, 0.5)
+        node = _attr(AS, app, "AXMenuBar")
+        for part in (p.strip() for p in path.split(" > ")):
+            kids = list(_attr(AS, node, "AXChildren") or []) if node is not None else []
+            if len(kids) == 1 and _attr(AS, kids[0], "AXRole") == "AXMenu":
+                kids = list(_attr(AS, kids[0], "AXChildren") or [])
+            names = [str(_attr(AS, k, "AXTitle") or "") for k in kids]
+            plain = [n.rstrip("….").strip().casefold() for n in names]
+            want = part.rstrip("….").strip().casefold()
+            if want not in plain:
+                return f"no menu item {part}; there is: {', '.join(n for n in names if n)[:300]}"
+            node = kids[plain.index(want)]
+        if _attr(AS, node, "AXEnabled") is False:
+            return "that menu item is disabled now"
+        return None if AS.AXUIElementPerformAction(node, "AXPress") == 0 else "the menu item did not respond"
 
     async def typed(self, n: int, text: str, timeout: float = 0.5) -> None:
         """Wait until field `n` shows the typed text: key events are handled

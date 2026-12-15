@@ -296,7 +296,9 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
             return None
         name, tail = m.group(1), ""
         kind = "el_focus" if verb == "focus" else "el_press"
-    hits = elements.find(name, kind)
+    by_id = re.fullmatch(r"#(\d{1,6})", name.strip())  # `type in "#6" "tea"`
+    menu = " > " in name and kind == "el_press"
+    hits = [int(by_id.group(1))] if by_id else [] if menu else elements.find(name, kind)
     if len(hits) == 1:
         got = _element_line(verb, verb, verb, f"#{hits[0]}{tail}", raw, index, elements)
         if isinstance(got, Command):

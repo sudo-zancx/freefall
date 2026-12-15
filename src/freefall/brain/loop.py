@@ -12,7 +12,7 @@ import asyncio
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
 
 from ..act.events import HeldState, OSEvent
@@ -365,6 +365,9 @@ class Brain:
         if cmd.verb == "inspect":
             self._inspected = True
         cmd = self._snap(cmd)
+        if cmd.verb == "wait" and self.cfg.text_turns and cmd.args.get("ms", 0) <= 2000:
+            # A guess at how long the app needs. The loop watches the screen for that itself.
+            cmd = replace(cmd, args={**cmd.args, "ms": min(100, cmd.args.get("ms", 0))})
         if cmd.verb == "point":
             if assessment is not None:
                 assessment.cancel()  # each line the pointer returns is gated on its own
@@ -594,7 +597,7 @@ class Brain:
         costs a tenth of that. Any doubt sends the picture."""
         view = (frame.meta.get("focus_pid"), frame.width, frame.height)
         seen, self._seen_view = self._seen_view == view, view
-        if not self.cfg.text_turns or self.extra_images or not getattr(self.provider, "_turns", None):
+        if not self.cfg.text_turns or self.extra_images or getattr(self.provider, "_turns", None) is None:
             return False
         if not seen:
             # A new window goes without a picture only when its named controls
@@ -659,8 +662,10 @@ class Brain:
         )
         focus = frame.meta.get("focus")
         if focus is not None:
-            context += (f"\nView: you see only the front window ({focus or 'unknown app'}), not the whole screen. "
-                        'To work in another app, switch to it first with open "App Name".')
+            title = getattr(table, "title", "")
+            context += (f"\nView: you see only the front window ({focus or 'unknown app'}{', titled ' + quote(title) if title else ''}), "
+                        "not the whole screen. If the task is not about this window, leave everything in it alone, its "
+                        'dialogs too, and start with open "App Name".')
         if getattr(self.provider, "frames_wanted", 0) and not self.cfg.dry_run and not self.cfg.guide:
             # A model that sees its own earlier one-line turns keeps writing one line a turn.
             context += ("\nPace: write ALL the steps you can already foresee in this one reply, one per line, up to 14 lines, "
@@ -897,6 +902,9 @@ class Brain:
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
             first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
             quiet = self.cfg.settle_quiet_s
+            if first is None and self.cfg.text_turns and self._acted_unseen:
+                self.feedback.append("Nothing changed on screen after your last steps. If they should have shown something, "
+                                     "they did not work: do it another way (a name from the list, a menu path).")
             if first is not None and quiet > 0:
                 deadline = self.clock.now() + 1.0
                 while self.clock.now() < deadline and not self.killswitch.stopped:

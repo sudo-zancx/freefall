@@ -6,19 +6,20 @@ import SwiftUI
 struct StatusPanel: View {
     @ObservedObject var model: BuddyModel
     let time: Double
+    @FocusState private var typing: Bool
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: expanded ? 20 : 19, style: .continuous) }
-    private var expanded: Bool { model.confirm != nil || model.bubble != nil }
+    private var expanded: Bool { model.composing || model.confirm != nil || model.bubble != nil }
     private var shown: Bool { model.state != .idle || expanded }
 
     var body: some View {
         Group {
             if shown {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                    if let c = model.confirm {
-                        confirmation(c)
-                    } else if let b = model.bubble {
+                    if model.composing { field } else { header }
+                    if !model.composing, let c = model.confirm {
+                        confirmation(c).transition(.identity)
+                    } else if !model.composing, let b = model.bubble {
                         Text(b.text)
                             .font(.body)
                             .foregroundStyle(b.style == .transcript ? .secondary : .primary)
@@ -27,9 +28,10 @@ struct StatusPanel: View {
                             .padding(.horizontal, 14)
                             .padding(.bottom, 12)
                             .opacity(b.opacity(at: time))
+                            .transition(.identity)
                     }
                 }
-                .frame(width: expanded ? 340 : nil, alignment: .leading)
+                .frame(width: model.composing ? 440 : expanded ? 340 : nil, alignment: .leading)
                 .fixedSize(horizontal: !expanded, vertical: true)
                 .modifier(PanelMaterial(shape: shape))
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
@@ -37,7 +39,23 @@ struct StatusPanel: View {
         }
         .animation(Theme.Motion.snappy, value: shown)
         .animation(Theme.Motion.snappy, value: expanded)
-        .animation(Theme.Motion.snappy, value: model.labelText)
+    }
+
+    private var field: some View {
+        HStack(spacing: 10) {
+            PointerShape().fill(Theme.Palette.pointer).frame(width: 18, height: 18)
+            TextField("What should I do?", text: $model.draft)
+                .textFieldStyle(.plain)
+                .font(.title3)
+                .focused($typing)
+                .onSubmit { model.submit() }
+                .onExitCommand { model.compose(false) }
+                .accessibilityLabel("Task for Freefall")
+        }
+        .padding(.horizontal, 15)
+        .frame(height: 46)
+        .onAppear { typing = true }
+        .transition(.identity)
     }
 
     private var header: some View {
@@ -47,7 +65,7 @@ struct StatusPanel: View {
             Text(model.labelText.isEmpty ? "Freefall" : model.labelText)
                 .font(.headline)
                 .lineLimit(1)
-                .contentTransition(.opacity)
+                .contentTransition(.identity)
             if expanded { Spacer(minLength: 0) }
             if model.confirm == nil, [.listening, .thinking, .working, .paused].contains(model.state) {
                 Button { model.onStop?() } label: {

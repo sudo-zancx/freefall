@@ -534,6 +534,9 @@ async def _run_async(args, cfg: Config) -> int:
             # Exact control positions from accessibility: the model picks, it does not aim.
             local_elements = LocalElements(ring)
             executor.local_elements = local_elements
+            from .capture.focus import system_prompt
+
+            executor.system_prompt = system_prompt
             out("elements: reading the front app's accessibility tree each turn")
     gate = SafetyGate(decider, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check,
                       confirm=terminal_confirm, live=live,
@@ -547,7 +550,7 @@ async def _run_async(args, cfg: Config) -> int:
         ax_chain=None if sys.platform == "win32" else element_chain,
         elements=local_elements,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
-                           frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
+                           frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=min(cfg.app_response_timeout_s, 0.8) if video else cfg.app_response_timeout_s,
                            coordinate_space=cfg.coordinate_space,
                            dry_run=not live, show_events=not args.quiet,
                            # Video input acts in quick batches: wait for the screen to go quiet
@@ -559,7 +562,9 @@ async def _run_async(args, cfg: Config) -> int:
     if live and video:
         from .overlay import Overlay
 
-        overlay = Overlay(on_stop=lambda: killswitch.trigger("Stop pressed"))
+        shared = getattr(args, "overlay", None)  # `freefall companion` keeps one panel for all its tasks
+        overlay = shared or Overlay()
+        overlay.on_stop = lambda: killswitch.trigger("Stop pressed")
         brain.overlay = executor.overlay = overlay
         if overlay.running:
             gate.confirm = overlay.confirm  # asked where the user is looking, not in this terminal
@@ -607,6 +612,18 @@ async def _run_async(args, cfg: Config) -> int:
             out("nothing to do: pass --text or --voice/--voice-file")
             return 2
         out(f"task: {task_text}")
+        if live and video and executor.local_elements is not None:
+            from .act.executor import named_app
+            from .commands import Command
+
+            app = await asyncio.to_thread(named_app, task_text)
+            if app:  # one step ahead: the app is up before the model has read the task
+                if overlay is not None:
+                    overlay.label("Working", f"Opening {app}")
+                opened = await executor.execute(Command("open", {"text": app}, f'open "{app}"', 0), None)
+                out(f"opened {app} ahead" if opened.error is None else f"could not open {app} ahead: {opened.error}")
+                if opened.error is None:
+                    brain.hints.append(f"{app} has just been opened for this task and is in front.")
         result = await brain.run(task_text)
         if overlay is not None:
             if result.status in ("done", "asked"):
@@ -620,7 +637,7 @@ async def _run_async(args, cfg: Config) -> int:
     finally:
         executor.release_all()
         capturer.stop()
-        if overlay is not None:
+        if overlay is not None and shared is None:
             overlay.close()
         if monitor:
             monitor.stop()
@@ -722,6 +739,65 @@ def cmd_run(args) -> int:
     except KeyboardInterrupt:
         print("\nstopped (Ctrl+C); held keys released")
         return 130
+
+
+async def _companion(args, cfg: Config) -> int:
+    from copy import copy
+
+    from .overlay import Overlay
+
+    loop = asyncio.get_running_loop()
+    asked: asyncio.Queue = asyncio.Queue()
+    put = lambda item: loop.call_soon_threadsafe(asked.put_nowait, item)  # noqa: E731
+
+    overlay = Overlay(on_task=put, on_gone=lambda: put(None))
+    if not overlay.running:
+        print("the panel needs the Mac client: run app/scripts/bundle.sh first")
+        return 2
+    print("Freefall is ready. Control-Option-Space opens it; Esc twice or Stop ends a task; Ctrl+C here quits.")
+    warm = asyncio.create_task(_ping(cfg.provider, cfg))  # loads the model before the first task needs it
+    try:
+        while (task := await asked.get()) is not None:
+            run = copy(args)
+            run.text, run.overlay = task, overlay
+            job = asyncio.create_task(_run_async(run, cfg))
+            while not job.done():
+                more = asyncio.create_task(asked.get())
+                await asyncio.wait({job, more}, return_when=asyncio.FIRST_COMPLETED)
+                if not more.done():
+                    more.cancel()
+                    break
+                overlay.on_stop and overlay.on_stop()  # a new task replaces the running one
+                await asyncio.wait({job})
+                asked.put_nowait(more.result())
+            if job.exception() is not None:
+                print(f"task failed: {job.exception()}")
+                overlay.error("Something went wrong")
+            overlay.on_stop = None
+        return 0
+    finally:
+        warm.cancel()
+        overlay.close()
+
+
+def cmd_companion(args) -> int:
+    cfg = _config_from_args(args)
+    if getattr(cfg, "screen_input", "image") != "video" or sys.platform != "darwin":
+        print('the companion needs macOS and screen_input = "video" (see VIDEO_INPUT.md)')
+        return 2
+    cfg.dry_run = False
+    args.live = True
+    if not args.yes_live:
+        print("Freefall will act on this Mac when you give it a task. Esc twice stops it.")
+        try:
+            if input("Type 'live' to continue: ").strip() != "live":
+                return 2
+        except EOFError:
+            return 2
+    try:
+        return asyncio.run(_companion(args, cfg))
+    except KeyboardInterrupt:
+        return 0
 
 
 # ---------------------------------------------------------------------- replay
@@ -858,6 +934,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="never ask before sending, deleting, paying or entering credentials")
     r.add_argument("--quiet", action="store_true", help="hide mapped OS events")
     r.set_defaults(func=cmd_run)
+
+    c = sub.add_parser("companion", help="stay ready: a shortcut opens a field at the top of the screen, type a task (macOS)")
+    common(c)
+    c.add_argument("--provider")
+    c.add_argument("--decider")
+    c.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
+    c.add_argument("--max-turns", type=int)
+    c.set_defaults(func=cmd_companion, voice=False, voice_file=None, stt=None, no_tap=False, quiet=True, fps=None,
+                   runs_dir=None, no_confirm=False, dry_run=False, text=None)
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)

@@ -87,7 +87,7 @@ struct OverlayRootView: View {
         .onPreferenceChange(PillFrameKey.self) { r in
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
-        .accessibilityHidden(model.confirm == nil)
+        .accessibilityHidden(model.confirm == nil && !model.composing)
     }
 }
 
@@ -176,6 +176,7 @@ public final class OverlayController {
 
     public func show() {
         rebuild()
+        model.onComposing = { [weak self] on in self?.takeKeyboard(on) }
         timer?.invalidate()
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
         RunLoop.main.add(t, forMode: .common)
@@ -184,6 +185,21 @@ public final class OverlayController {
             observer = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { [weak self] _ in self?.rebuild() }
+        }
+    }
+
+    /// Typing goes to the panel while its field is open, without activating
+    /// Freefall: the user's app stays the active one and gets its keys back.
+    func takeKeyboard(_ on: Bool) {
+        let here = NSScreen.screens.firstIndex { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? 0
+        guard panels.indices.contains(here) else { return }
+        if on {
+            panels[here].makeKeyAndOrderFront(nil)
+        } else {
+            for p in panels where p.isKeyWindow {
+                p.orderOut(nil)
+                p.orderFrontRegardless()
+            }
         }
     }
 

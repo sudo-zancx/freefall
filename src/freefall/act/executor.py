@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -50,6 +51,51 @@ def open_locally(target: str) -> str | None:
     return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
 
 
+def pointer_position():
+    try:
+        import Quartz
+
+        return Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+    except Exception:
+        return None
+
+
+def put_pointer(point) -> None:
+    import Quartz
+
+    Quartz.CGWarpMouseCursorPosition(point)
+    Quartz.CGAssociateMouseAndMouseCursorPosition(True)
+
+
+GO_MENU = {"Desktop", "Documents", "Downloads"}
+
+
+def named_app(task: str) -> str | None:
+    """The installed app or home folder a task starts in ("Open Calculator and ...", "In
+    Dictionary, look up ..."), or None. Only a name the user wrote, in a
+    phrase that puts the work there."""
+    import re
+
+    folder = re.match(r"\s*(?:please\s+)?(?:open|show|go to)\s+(?:up\s+)?(?:the\s+|my\s+)?(\w+)\s+folder\b", task, re.I)
+    if folder:
+        for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies"):
+            if folder.group(1).casefold() == name.casefold():
+                return f"~/{name}"
+    names = {"Finder"}
+    for d in ("/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities",
+              str(Path.home() / "Applications")):
+        try:
+            names.update(p.stem for p in Path(d).iterdir() if p.suffix == ".app")
+        except OSError:
+            continue
+    best = None
+    for name in names:
+        m = re.match(rf"\s*(?:please\s+)?(?:open|launch|start|go to|switch to|in|using|with)\s+(?:the\s+|up\s+)?{re.escape(name)}\b", task, re.I)
+        if m and (best is None or len(name) > len(best)):
+            best = name
+    return best
+
+
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
         self.backend = backend
@@ -59,12 +105,17 @@ class Executor:
         self.held = HeldState()
         # A run with no app client (the command line) does these itself:
         self.local_elements = None  # ax_table.LocalElements: `press #N` acts on the control itself
+        self.system_prompt = None  # focus.system_prompt: no input while a macOS prompt is up
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
         self.overlay = None  # overlay.Overlay: shows each action where it happens
         self.local_open = False  # `open "App"` launches or activates the app
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
+        if self.live and self.system_prompt is not None and (cmd.verb in ELEMENT_VERBS or cmd.verb in INPUT_VERBS - {"wait", "release"}):
+            if self.system_prompt():
+                res.error = "macOS is asking the user a permission or password question: only they may answer it. Say so and stop"
+                return res
         if cmd.verb in ELEMENT_VERBS:
             if self.local_elements is None:
                 # Only a client that sent the element table can act on its ids.
@@ -73,6 +124,11 @@ class Executor:
             el, n = cmd.args["element"], cmd.args["el"]
             if not n:  # a control that was not on screen when the line was written
                 if not self.live:
+                    return res
+                if " > " in element_name(el):
+                    res.posted_t = self.clock.now()
+                    res.error = await asyncio.to_thread(self.local_elements.menu, element_name(el))
+                    res.injected = res.error is None
                     return res
                 found = await self.local_elements.resolve(element_name(el), cmd.verb)
                 if isinstance(found, str):
@@ -113,10 +169,18 @@ class Executor:
                 return res
             name = cmd.args.get("text", "")
             res.posted_t = self.clock.now()  # the app can be on screen before `open` returns
-            res.error = await asyncio.to_thread(open_locally, name)
-            if res.error is None and self.local_elements is not None:
-                # The next line may type: never before the app is really in front.
-                res.error = await self.local_elements.app_in_front(name)
+            place = name.rstrip("/").removeprefix(str(Path.home()) + "/").removeprefix("~/")
+            if self.local_elements is not None and place in GO_MENU and place != name:
+                # Finder goes there itself. `open` would need this process to
+                # have access to the folder, and macOS would stop to ask.
+                res.error = await asyncio.to_thread(open_locally, "Finder") or await self.local_elements.app_in_front("Finder")
+                if res.error is None:
+                    res.error = await asyncio.to_thread(self.local_elements.menu, f"Go > {place}")
+            else:
+                res.error = await asyncio.to_thread(open_locally, name)
+                if res.error is None and self.local_elements is not None:
+                    # The next line may type: never before the app is really in front.
+                    res.error = await self.local_elements.app_in_front(name)
             res.injected = res.error is None
             return res
         if cmd.verb not in INPUT_VERBS:
@@ -130,8 +194,15 @@ class Executor:
         except Exception as exc:
             res.error = str(exc)
             return res
+        # With a pointer of its own on screen, a click borrows the user's for an instant.
+        home = None
+        if self.live and self.overlay is not None and self.overlay.running and cmd.verb in {"click", "double"}:
+            home = pointer_position()
         try:
             await self._post_events(res)
+            if home is not None and res.error is None:
+                await asyncio.sleep(0.03)  # the app has taken the click by then
+                put_pointer(home)
         except BaseException:
             self.release_all()
             raise

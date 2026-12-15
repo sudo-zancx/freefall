@@ -22,14 +22,17 @@ def client_path() -> Path | None:
 
 
 class Overlay:
-    def __init__(self, on_stop: Callable[[], None] | None = None, argv: list[str] | None = None):
+    def __init__(self, on_stop: Callable[[], None] | None = None, argv: list[str] | None = None,
+                 on_task: Callable[[str], None] | None = None, on_gone: Callable[[], None] | None = None):
         self.on_stop = on_stop
+        self.on_task = on_task  # with it, a shortcut opens a text field in the panel
+        self.on_gone = on_gone
         self._proc: subprocess.Popen | None = None
         self._ids = itertools.count(1)
         self._asked: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         if argv is None:
             path = client_path() if sys.platform == "darwin" else None
-            argv = [str(path), "overlay"] if path else None
+            argv = [str(path), "overlay", *(["--hotkey"] if on_task else [])] if path else None
         if argv is None:
             return
         try:
@@ -48,10 +51,17 @@ class Overlay:
             word, *rest = line.split() or [""]
             if word == "stop" and self.on_stop:
                 self.on_stop()
+            elif word == "task" and self.on_task:
+                try:
+                    self.on_task(str(json.loads(line[5:])[0]))
+                except (ValueError, IndexError):
+                    pass
             elif word == "answer" and len(rest) == 2:
                 self._answer(rest[0], rest[1] == "yes")
         for key in list(self._asked):  # the panel is gone: nobody said yes
             self._answer(key, False)
+        if self.on_gone:
+            self.on_gone()
 
     def _answer(self, key: str, yes: bool) -> None:
         loop, fut = self._asked.pop(key, (None, None))

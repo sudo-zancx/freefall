@@ -105,6 +105,29 @@ public final class BuddyModel: ObservableObject {
     /// Off: the pointer is Freefall's own. It stays where it last acted and
     /// never trails the user's.
     public var followPointer = false
+    /// The panel's text field is open; `draft` is what is in it.
+    @Published public private(set) var composing = false
+    @Published public var draft = ""
+    public var onSubmit: ((String) -> Void)?
+    /// Keyboard focus for the panel, set by the overlay that owns the windows.
+    var onComposing: ((Bool) -> Void)?
+
+    /// Open or close the text field, on the screen the user's pointer is on.
+    public func compose(_ on: Bool) {
+        guard on != composing else { return }
+        if on { pose.tip = Displays.pointer; flight = nil; bubble = nil }
+        composing = on
+        onComposing?(on)
+    }
+
+    func submit() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        compose(false)
+        set(state: .thinking)
+        onSubmit?(text)
+    }
     /// The pointer is on screen only while there is something to show with it.
     public var pointerShown: Bool { state == .working || state == .waiting || flight != nil || hasActed && state == .thinking || holdUntil != nil }
     /// True once this task has moved the pointer.
@@ -145,6 +168,8 @@ public final class BuddyModel: ObservableObject {
             lastStateChange = Self.now
             Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
         }
+        // What the user said has been understood once work starts.
+        if bubble?.style == .transcript, s != .listening, s != .thinking { bubble = nil }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
         if s == .idle || s == .done { hasActed = false }

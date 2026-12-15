@@ -407,6 +407,7 @@ class Session:
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
         guide = self.mode == "guide"
+        video = getattr(cfg, "screen_input", "image") == "video" and planning and not guide
         b = SessionBrain(
             provider=model or get_provider(provider or cfg.provider, cfg),
             decider=decision,
@@ -429,6 +430,7 @@ class Session:
                 coordinate_space=cfg.coordinate_space,
                 guide=guide,
                 background=self.mode == "background",
+                done_needs_look=video, text_turns=video, settle_quiet_s=0.12 if video else 0.0,
             ),
         )
         state_hint = {k: v for k, v in self.state.items() if k != "drive_consent"}

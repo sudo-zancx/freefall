@@ -103,6 +103,8 @@ Controls by name (each turn lists the front app's controls and the texts it show
 press "Name"              (press the button, link, checkbox, tab or menu item called Name)
 type in "Field" "text"    (focus the field called Field and type; a one-line field's old text is replaced)
 focus "Field"             (focus it)
+press "File > New"        (any command of the front app's menu bar, by its path)
+open "~/Downloads"        (open takes an app name or a folder path)
 - Buttons are pressed (press "7"), never typed. type in is for text fields only.
 - No line break inside type text: to submit, write press return on its own line.
 - Use the names exactly as listed. Prefer them over coordinates: they are instant and never miss.

@@ -218,7 +218,7 @@ class OpenAICompatibleProvider:
         return build_payload(self.model, messages, images, max_tokens)
 
     def _request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, dict | None, int]:
-        if self.screen_input == "video" and (any(f.seq > 0 for f in images) or (self._turns and not images)):
+        if self.screen_input == "video" and (any(f.seq > 0 for f in images) or (not images and (self._turns or any(m.role == "system" for m in messages)))):
             # No screen frames inside a running session: a text-only turn (the
             # brain read the app's controls instead of its pixels).
             payload, user, seq = self._video_request(messages, images, max_tokens)

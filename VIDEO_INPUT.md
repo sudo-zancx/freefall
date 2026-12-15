@@ -101,6 +101,40 @@ Limits: eight samples on one simple app. A window larger than `video_edge` is st
 use `inspect`). Only windows on the captured display are followed; menus, the Dock and other
 windows are not in view.
 
+## Acting through accessibility (command line and companion)
+
+Clicking from pixels is the fallback. With Accessibility granted, each turn reads the front app's
+controls (`act/ax_table.py`, about 0.1 s) and the model acts on them by name:
+
+- `press "7"`, `type in "Search" "tea"`, `press "File > New"` (menu bar, no menu opens). Controls are
+  pressed through accessibility, so the user's pointer does not move. A control with no such action
+  gets a real click, and the pointer is put back.
+- Names, not numbers: with ids the model mixed up button "1" and id #18 (21x21 for 12x12).
+- A reply may name controls of a window an earlier line opens; each step waits for its control, only
+  in the app the reply works in. If a step fails, is refused or cannot be parsed, the rest is skipped.
+- `done` counts only after the model has seen the result of its last action.
+- When the list says everything (a known window, or one filled by named controls) the turn sends no
+  clip: about 0.5 s instead of 1.0 to 1.5 s. Read-ahead is off inside tasks; it caused double reads.
+- A task that starts by naming an app or home folder ("Open Calculator and ...") has it opened
+  before the first model turn.
+- While a macOS permission or password prompt is on screen, no input is sent at all.
+
+`freefall companion` stays ready: Control-Option-Space opens a text field at the top of the screen.
+The panel (system material, SF Symbols) shows state, replies, Stop, and asks confirmations; only a
+click on Allow is a yes. Freefall has its own pointer. Both are drawn by `freefall-client overlay`.
+
+### Measured live (real input, result read from the app afterwards)
+
+| Task | Runs correct | Median |
+|---|---|---|
+| Calculator: open, clear, 12 x 12 | 8 of 8 | 2.6 s |
+| FixtureApp: type, search, open second result | 6 of 6 | 3.0 s (2.2 to 6.3) |
+
+One run each, after the last fixes: 847-259 then /3 in 3.1 s; Dictionary lookup 4.3 s; System Settings,
+Displays 5.0 s; Pictures folder 7.8 s; Downloads folder 20 s (10 s of it a macOS access prompt that
+`open ~/Downloads` raised; Finder's Go menu is used now). TextEdit, new document and type: 3.2 s.
+Seven button presses take about 0.1 s; nearly all the time is the model reading and writing.
+
 ## The macOS app path
 
 Run once with the headless client (`freefall-client connect --capture app --target-app FixtureApp
@@ -110,29 +144,19 @@ one turn. Both clicks were inside the right controls by the boxes above. First c
 (first turn of a session, nothing cached). No element table was sent (Accessibility was not
 granted to the process that ran it). Freefall.app itself was not run.
 
-## Verified and not verified
+## Not verified
 
-Verified:
-- Offline tests for the clip container, sampling, session, read-ahead and the planner loop in dry
-  run against a mock server: `tests/test_video_session.py` (21 tests).
-- The stream backend on a real display: 50 frames pushed in 5 s with no capture calls.
-- Real-screen dry runs through the command line and through the headless app client. Each finished
-  in a single turn, so the multi-turn cache and read-ahead were exercised only on synthetic screens.
-
-Not verified:
-- Read-ahead on a real screen, and how often it overlaps real waiting time.
-- Freefall.app (the windowed app) with video input; only its headless client was run.
-- Live mode (`--live`, `drive`): nothing has been injected with video input; dry runs only.
-- Accuracy beyond the eight-sample rows above: other apps, dense interfaces, small targets.
-- Any server other than Basalt. `fps` and `max_frames` on the `video_url` part are Basalt's
-  fields; another server may ignore or reject them.
-- On one real dry run the model pressed the shortcut for Desktop where the task asked for Downloads.
-- Windows and Linux capture (the stream backend is macOS only; other systems keep `mss`).
+- Live, since the last changes: Go-menu folders, merged sidebar rows, a first turn without a clip,
+  and `freefall companion` from the shortcut to a finished task. A macOS prompt was on screen. The
+  panel's field was opened, filled and submitted through accessibility only.
+- Freefall.app does not have the by-name control path for the whole screen (only for a chosen target
+  app), nor the no-input-during-prompts rule. Use the companion.
+- Web pages, dense interfaces, apps with poor accessibility, long tasks.
+- Servers other than Basalt; Windows and Linux.
 
 ## Test suite
 
-`pytest`: 566 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from
-(98e1c32) on the same Mac, with or without a user config. All are in
-`tests/test_chatgpt_provider.py` (the Codex CLI provider); the first is
-`test_login_status_runs_only_the_cli`, where the sign-in status comes back `unknown` and the test
-expects `chatgpt`. Their cause was not tracked down.
+`pytest`: 584 passed, 13 skipped, 16 failed. The same 16 fail on the commit this branch starts from.
+All are in `tests/test_chatgpt_provider.py`: the Codex CLI on this Mac cannot turn off `shell_tool`,
+which that provider requires. `app/scripts/test.sh`: 195 Swift tests pass (plain `swift test` runs none
+of them with Command Line Tools only).

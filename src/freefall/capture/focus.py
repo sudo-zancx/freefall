@@ -69,3 +69,27 @@ def front_window(display: DisplayGeometry) -> tuple | None:
     except Exception:
         return None
     return None
+
+
+# Processes that show macOS permission, password and security prompts.
+PROMPT_OWNERS = {"UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn",
+                 "LocalAuthenticationRemoteService", "coreautha", "coreauthd", "authorizationhost", "AuthenticationServicesAgent"}
+
+
+def system_prompt() -> str | None:
+    """The process whose permission, password or security prompt is on screen,
+    or None. Those questions are for the person at the Mac: while one is up
+    the agent sends no input, since a click or a key could answer it."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        import Quartz
+
+        for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []:
+            b = w.get("kCGWindowBounds") or {}
+            if (w.get("kCGWindowOwnerName") in PROMPT_OWNERS and float(w.get("kCGWindowAlpha", 1.0)) > 0.05
+                    and float(b.get("Width", 0)) > 100 and float(b.get("Height", 0)) > 60):
+                return str(w.get("kCGWindowOwnerName"))
+    except Exception:
+        return None
+    return None
