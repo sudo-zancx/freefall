@@ -29,8 +29,8 @@ what the moment calls for (`brain/talk.py`, `companion.py`):
 - **do**: they asked for something. It works, once they have stopped speaking.
 
 The mind may disagree: it wants to act in a conversation, or only answers an order. Then it is asked once to read
-the words again, and that decides. On 167 invented moments, all but one or two of 57 orders were understood and 1 to 4 of 103
-others would have started something, over several runs. The question takes about 0.6 s.
+the words again, and that decides. On 167 invented moments, run twice, 54 of 57 orders were acted on and 1 and 2 of the 103
+others would have started something. A sentence with a pause in it is read as one sentence. The question takes about 0.6 s.
 
 "Stop" works at once and needs no model. While you speak, whatever is being read ahead is dropped, so your words
 do not queue behind a long page.

@@ -87,10 +87,15 @@ class Conversation:
 
     @property
     def words(self) -> str:
-        """What is pending, as one. The recogniser ends every piece with a full
-        stop, also in the middle of a sentence: between pieces it is a pause."""
-        *pieces, last = [x.strip() for x in self.pending] or [""]
-        return " … ".join([re.sub(r"(?<!\.)\.$", "", x) for x in pieces] + [last]).strip()
+        """What is pending, as one sentence. The recogniser ends every piece with a full stop
+        and begins the next with a capital, also in the middle of a sentence. Read that way "I
+        always. Play music when I cook." holds an order; "I always play music when I cook" does not."""
+        out, *more = [x.strip() for x in self.pending] or [""]
+        for piece in more:
+            first = piece.split(" ", 1)[0]
+            piece = piece if re.match(r"I\b", first) else piece[:1].lower() + piece[1:]
+            out = re.sub(r"(?<!\.)\.$", "", out) + " " + piece
+        return out.strip()
 
     def aside(self) -> None:
         """What is pending was for somebody else."""
@@ -132,11 +137,9 @@ class Conversation:
     async def judge(self, quiet: float = 0.0, task: str = "", typed: bool = False) -> Moment:
         """What the moment calls for."""
         view = self._view(quiet, task)
-        view += "\n\nYour judgment of the newest words, nothing else. Form: complete=yes|no me=yes|no order=yes|no screen=yes|no"
         said = await self._one(JUDGE, view, 24)
         if not re.search(r"order\W{0,3}[=:]", said.lower()):  # no answer in time, or it began to chat: that is no judgment
-            said = await self._one(JUDGE, view + "\ncomplete=", 24)
-            said = said if "complete" in said.lower() else "complete=" + said
+            said = await self._one(JUDGE, view + "\n\nYour judgment, only in this form: complete=yes|no me=yes|no order=yes|no screen=yes|no", 24)
         return read_moment(said, typed, over=quiet >= LONG)
 
     async def my_turn(self, quiet: float = 0.0) -> bool:

@@ -132,7 +132,7 @@ def test_a_month_without_a_year_is_the_next_one():
 def test_a_judgment_that_turns_into_chatter_is_asked_for_again():
     from freefall.brain.talk import DO, Conversation
 
-    said = iter(["I'll search for octopus documentaries for you.", "yes me=yes order=yes screen=no"])
+    said = iter(["I'll search for octopus documentaries for you.", "complete=yes me=yes order=yes screen=no"])
 
     async def ask(messages, timeout, room):
         return next(said)
@@ -227,3 +227,12 @@ def test_select_takes_straight_quotes_for_the_curly_ones_an_editor_made(monkeypa
     me = SimpleNamespace(_pid=1, _table=None)
     assert ax_table.LocalElements.select(me, "I'll bring cake") == (None, "")
     assert got["range"] == (11, 15)
+
+
+def test_a_sentence_with_a_pause_in_it_is_one_sentence():
+    from freefall.brain.talk import Conversation
+
+    talk = Conversation(None)
+    for piece in ("I always.", "Play music when I cook.", "I really do."):
+        talk.heard(piece)
+    assert talk.words == "I always play music when I cook I really do."

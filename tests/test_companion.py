@@ -111,7 +111,7 @@ def test_a_thought_in_pieces_is_answered_once_and_whole(mate):
         speak(m, "and says we are moving.")
         await asyncio.sleep(0.4)
         assert mate.shown == ["Tell me more."] and not mate.ran
-        assert "So my boss comes in … and says we are moving." in str(mate.asked[-1])
+        assert "So my boss comes in and says we are moving." in str(mate.asked[-1])
 
     asyncio.run(go())
 
@@ -248,7 +248,7 @@ def test_a_cough_does_not_keep_him_from_answering(mate):
 
 def test_an_order_is_not_lost_when_more_is_said_as_the_screen_opens(mate):
     async def go():
-        mate.judge.update({"Open Notes.": ORDER, "Open Notes … The blue one.": ORDER})
+        mate.judge.update({"Open Notes.": ORDER, "Open Notes the blue one.": ORDER})
         m = mate.make()
         here = m.here
 
@@ -261,7 +261,7 @@ def test_an_order_is_not_lost_when_more_is_said_as_the_screen_opens(mate):
         await asyncio.sleep(0.2)  # it is opening
         speak(m, "The blue one.")
         await asyncio.sleep(0.8)
-        assert [t for t, _b in mate.ran] == ["Open Notes … The blue one."]
+        assert [t for t, _b in mate.ran] == ["Open Notes the blue one."]
 
     asyncio.run(go())
 
