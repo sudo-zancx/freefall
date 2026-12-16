@@ -43,7 +43,15 @@ def maps_address(target: str) -> str | None:
     if m:
         return f"maps://?daddr={quote(m.group(1), safe='')}&dirflg=d"
     m = re.fullmatch(r"\s*map:\s*(.+?)\s*", target, re.I)
-    return f"maps://?q={quote(m.group(1), safe='')}" if m else None
+    if not m:
+        return None
+    from .places import IN_TOWN, where
+
+    place = IN_TOWN.fullmatch(m.group(1))
+    at = where(place.group(2)) if place else None
+    if at:
+        return f"maps://?q={quote(place.group(1), safe='')}&sll={at[0]:.4f},{at[1]:.4f}&z=13"
+    return f"maps://?q={quote(m.group(1), safe='')}"
 
 
 def open_locally(target: str) -> str | None:
@@ -427,6 +435,10 @@ class Executor:
             field = await asyncio.to_thread(self.local_elements.typed_nowhere)
             if field:
                 res.note = f'No text field had the keyboard when you typed, so the words may have gone nowhere. This window has the field "{field[:60]}": type in "{field[:60]}" "..." puts them there.'
+        if res.injected and not res.note and cmd.verb == "type" and len(cmd.args["text"]) > 40 and hasattr(self.local_elements, "lost_in_typing"):
+            lost = await asyncio.to_thread(self.local_elements.lost_in_typing, cmd.args["text"])
+            if lost:
+                res.note = f'Not all of the text arrived as you wrote it. Missing or changed: "{lost[:120]}". Look at the document and put that right.'
         if leaving and res.error is None:
             res.note = await self._gone(leaving)
         return res

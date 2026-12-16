@@ -578,3 +578,12 @@ def test_a_claim_repeated_with_another_action_is_not_taken_on_trust(live):
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("play Legends"))
     assert result.turns == 3 and "Contact" in result.summary, result
+
+
+def test_a_long_job_is_looked_over_once_before_it_ends(live):
+    seen, state = live
+    state["replies"] = ['plan "a; b; c"\npress a\n', 'tick 1\ntick 2\ntick 3\ndone "All written."\n', 'done "All written, but the cafe is from memory."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("plan a day"))
+    assert result.status == "done" and result.turns == 3 and "from memory" in result.summary, result

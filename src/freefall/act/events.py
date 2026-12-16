@@ -2,6 +2,8 @@
 what live mode would post."""
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 
 from ..commands import Command
@@ -127,8 +129,11 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
         # (accents, emoji sequences) must stay together.
         size = 1 if len(text) <= TYPE_SINGLY and text.isascii() else TYPE_CHUNK
         evs = []
-        for i in range(0, len(text), size):
-            evs.append(OSEvent("unicode", text=text[i : i + size], flags=f))
+        # A line break is an event of its own: an event that opens with one
+        # gives the app the break and loses the characters after it.
+        for part in re.findall(r"\n|[^\n]+", text):
+            for i in range(0, len(part), size):
+                evs.append(OSEvent("unicode", text=part[i : i + size], flags=f))
         return evs
 
     if v == "press":

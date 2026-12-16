@@ -86,3 +86,11 @@ def test_pressing_a_row_of_a_list_is_told_as_what_it_is():
     t = ElementTable("t", 0, 1000, 1000, els)
     assert 'only selected' in t.only_selects(1) and 'press "Play" of "Contact"' in t.only_selects(1)
     assert t.only_selects(4) == "" and t.only_selects(3) == "" and "double 350 410" in t.only_selects(5)
+
+
+def test_a_line_break_never_takes_the_words_after_it_along():
+    from freefall.act.events import HeldState, plan_events
+    text = "Worth the premium if budget allows.\n\n3. Bose QuietComfort Ultra Headphones\nPrice: 279"
+    evs = plan_events(line('type "' + text.replace("\n", "\\n") + '"'), None, HeldState())
+    parts = [e.text for e in evs if e.kind == "unicode"]
+    assert "".join(parts) == text and all(p == "\n" or "\n" not in p for p in parts)

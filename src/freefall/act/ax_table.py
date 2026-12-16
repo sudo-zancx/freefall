@@ -559,6 +559,34 @@ class LocalElements:
             time.sleep(0.04)
         return fields[0]
 
+    def lost_in_typing(self, text: str, timeout: float = 0.8) -> str:
+        """The first line of `text` that the document being typed in does not
+        have as written; "" when all is there or the app does not say."""
+        def plain(t: str) -> str:  # editors turn quotes, dashes and dots into nicer ones
+            for a, b in (("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'), ("\u2014", "-"), ("\u2013", "-"), ("--", "-"), ("\u2026", "...")):
+                t = t.replace(a, b)
+            return " ".join(t.split())
+
+        deadline = time.monotonic() + timeout
+        lost = ""
+        while True:
+            try:
+                import ApplicationServices as AS
+
+                app = AS.AXUIElementCreateApplication(self._pid)
+                AS.AXUIElementSetMessagingTimeout(app, 0.2)
+                e = _attr(AS, app, "AXFocusedUIElement")
+                value = _attr(AS, e, "AXValue") if e is not None and _attr(AS, e, "AXRole") == "AXTextArea" else None
+            except Exception:
+                value = None
+            if not isinstance(value, str):
+                return ""
+            has = plain(value)
+            lost = next((x.strip() for x in text.split("\n") if plain(x) and plain(x) not in has), "")
+            if not lost or time.monotonic() > deadline:
+                return lost
+            time.sleep(0.05)
+
     def takes_typing(self) -> bool:
         """Something in the front app has a text cursor."""
         try:

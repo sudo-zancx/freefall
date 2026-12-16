@@ -263,6 +263,7 @@ class Brain:
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._held_done: str | None = None
+        self._reviewed = False  # a long job is looked over once before it ends
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
@@ -327,7 +328,7 @@ class Brain:
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
-        self._blind_dones = 0
+        self._blind_dones, self._reviewed = 0, False
         self.plan = []
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before, self._marked = {}, [], set()
@@ -561,10 +562,21 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
+            elif not self.confirmed and len(self.task) > 120 and not again:
+                self.print("  done held: nothing has been done for this request")
+                self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
             elif (left := [x for x, ok in self.plan if not ok]) and not again:
                 self.print(f"  done held: {len(left)} step(s) of the plan open")
                 self.feedback.append("You wrote done, but your plan still has open: " + "; ".join(left[:6])
                                      + ". Do them, or tick what is done already; if one cannot be done, say so in done.")
+            elif not self._reviewed and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15):
+                self._reviewed = True  # once, and only for long jobs: about a second against a wrong result
+                self.print("  done held: one look over the whole job")
+                noted = "; ".join(self._notes()[-12:])
+                self.feedback.append("Before this long job ends, look it over once. Go through the request part by part: is each one really there, in what you made, and does it meet every condition they set (number, limit, currency, place, date)? "
+                                     + (f"You noted: {noted}. " if noted else "")
+                                     + "Anything you put in that you did not see on screen but knew or guessed: look it up now, or say in done which part that is. "
+                                     "Put right what is missing, then write done with the result.")
             elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold and not again:
                 self._number_hold = True  # ask once: the figure may come from an earlier window
                 self.print(f"  done held: {', '.join(wrong)} is not on screen")
@@ -1189,6 +1201,8 @@ class Brain:
                     self.guard.selected = p.args["text"] if p.verb == "select" else self.guard.selected if p.verb == "press" else ""
                 if p.verb == "el_type" and (p.args.get("element") or {}).get("role") == "AXSearchField":
                     self._searched = p.args["text"]
+                    if frame.meta.get("focus") == "Maps" and re.search(r"\b(in|near)\b", self._searched, re.I):
+                        self.feedback.append(f'The search field of Maps looks around where the map is now. If these are in the wrong place: open "map: {self._searched}" goes there.')
                 if self.guard is not None and p.verb in ("type", "el_type"):
                     self.guard.typed = p.args["text"]
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
