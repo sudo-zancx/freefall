@@ -182,10 +182,15 @@ def _unterminated_quote(text: str) -> bool:
 def _clean(line: str) -> str:
     s = line.translate(_SMART).strip()
     s = _PREFIX.sub("", s, count=1)
-    s = s.rstrip("`").strip()
+    s = re.sub(r"<\|im\w*\|?>?\s*$", "", s).strip()  # the model's own end mark, half written
+    s = s if re.match(r"press\s+\S*\+`$", s, re.I) else s.rstrip("`").strip()  # cmd+` is a key, not markup
+    if re.match(r"(press|select|find|open|focus|scroll to)\s+\"", s) and s.count('"') == 1:
+        s += '"'  # the closing quote of a name got lost; for text to type that would mean a cut
     # click(10, 20) / click 10,20 -> click 10 20
     s = re.sub(r"^([A-Za-z_]+)\((.*)\)\s*;?$", r"\1 \2", s)
     s = re.sub(r"^(type\s+(?:in|into)|set|focus)\s+(?:[a-z]+\s+)?(#\d{1,6})(?=\s|$)", r'\1 "\2"', s)
+    if m := re.match(r'^set\s+"?(?:mac|system|output|mac output|computer)\s+volume"?\s+(?:to\s+)?"?(\d{1,3})\s*%?"?\s*$', s, re.I):
+        return f'open "volume: {m[1]}"'
     # set "Volume" 30: what `type in` does for a field, for a slider or dial
     return re.sub(r'^set\s+("[^"]{1,120}")\s+(?:to\s+)?"?(-?\d+(?:\.\d+)?)\s*%?"?\s*$', r'type in \1 "\2"', s)
 
@@ -446,6 +451,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return None if m.group(1)[0].isupper() else bad("ink needs circle, arrow, highlight or clear")
         verb, rest = sub.group(1).lower(), sub.group(2).strip()
 
+    if verb in {"circle", "underline", "arrow"} and re.match(r"#\d+(\s+\"|$)", rest):
+        rest = re.sub(r"^(#\d+)", r'"\1"', rest)
     if verb in MARK_VERBS and (rest.startswith('"') or verb in {"underline", "sticky"}):
         words = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
         if not words or not words[0].strip():
@@ -534,7 +541,7 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         button = "right" if verb_raw in {"rightclick", "right_click"} else "left"
         count = 1
         for t in tokens[2:]:
-            tl = t.lower()
+            tl = t.lower().strip("[]")
             if tl in {"left", "right", "middle"}:
                 button = tl
             elif re.fullmatch(r"x[1-3]", tl):

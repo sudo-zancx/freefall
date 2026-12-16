@@ -705,3 +705,16 @@ def test_done_is_checked_once_against_what_the_last_action_led_to(monkeypatch):
 
     assert check("text \"Relax\"\nslider 11") == [True, False]  # one more look, not one after the other
     assert check("text \"Redbone\"\nslider 12") == [False, False]
+
+
+def test_in_a_conversation_nothing_on_the_mac_moves(live):
+    """Words that turn out to be an order are asked about once; until then no step runs."""
+    _seen, state = live
+    state["replies"] = ["press a\n", 'done "Nice, enjoy it."\n']
+    brain, backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    brain.begin()
+    brain.order = False
+    result = asyncio.run(brain.run("I might have a coffee"))
+    assert result.status == "done" and "enjoy" in result.summary, result
+    assert not any(x.endswith("(ok)") for x in brain.confirmed), brain.confirmed

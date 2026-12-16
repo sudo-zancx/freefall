@@ -71,7 +71,10 @@ def desk(own: set[int] = frozenset()) -> str:
             windows.append({"pid": int(w["kCGWindowOwnerPID"]), "app": str(w.get("kCGWindowOwnerName") or ""), "title": str(w.get("kCGWindowName") or ""),
                             "rect": (float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"]))})
         mouse = cursor_position()
-        return describe(list_displays(), windows_seen(windows, {os.getpid(), *own}), mouse, _under(mouse))
+        from ..act.executor import mac_volume
+
+        loud = mac_volume()
+        return describe(list_displays(), windows_seen(windows, {os.getpid(), *own}), mouse, _under(mouse)) + (f"\nMac volume: {loud} percent." if loud is not None else "")
     except Exception:
         return ""
 

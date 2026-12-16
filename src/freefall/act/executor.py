@@ -8,7 +8,7 @@ import time
 import re
 from pathlib import Path
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..clock import SessionClock
 from ..capture.focus import active_pid, keyboard_to
@@ -52,6 +52,8 @@ def maps_address(target: str, at: tuple[float, float] | None = None) -> str | No
     place = IN_TOWN.fullmatch(m.group(1))
     if place and at:
         return f"maps://?q={quote(place.group(1), safe='')}&sll={at[0]:.4f},{at[1]:.4f}&z=13"
+    if at:  # a place by name: there are several Saint Petersburgs
+        return f"maps://?q={quote(m.group(1), safe='')}&sll={at[0]:.4f},{at[1]:.4f}&z=15"
     return f"maps://?q={quote(m.group(1), safe='')}"
 
 
@@ -113,6 +115,76 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
         if folders:
             done = subprocess.run(["/usr/bin/open", folders[0]], capture_output=True, text=True, timeout=10)
     return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
+
+
+def window_called(title: str) -> str | None:
+    """Bring the window of that title to the front, whatever app it is in: the app's name, or None.
+    Its whole title first, then the one window that has the words in it."""
+    import time as clock
+
+    try:
+        import AppKit
+        import ApplicationServices as AS
+
+        from .ax import _attr
+
+        want, found = " ".join(title.casefold().split()), []
+        if len(want) < 3:
+            return None
+        for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+            if app.activationPolicy() != 0:
+                continue
+            e = AS.AXUIElementCreateApplication(app.processIdentifier())
+            AS.AXUIElementSetMessagingTimeout(e, 0.2)
+            for w in _attr(AS, e, "AXWindows") or []:
+                name = " ".join(str(_attr(AS, w, "AXTitle") or "").casefold().split())
+                if name and (name == want or want in name):
+                    found.append((name != want, app, e, w))
+        exact = [f for f in found if not f[0]] or found
+        if len(exact) != 1:
+            return None
+        _, app, e, w = exact[0]
+        if _attr(AS, w, "AXMinimized"):
+            AS.AXUIElementSetAttributeValue(w, "AXMinimized", False)
+        app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+        for _ in range(10):  # an app comes forward with the window it had last
+            AS.AXUIElementPerformAction(w, "AXRaise")
+            AS.AXUIElementSetAttributeValue(w, "AXMain", True)
+            clock.sleep(0.05)
+            if _attr(AS, e, "AXMainWindow") == w:
+                break
+        return str(app.localizedName() or "") or None
+    except Exception:
+        return None
+
+
+def mac_volume(new: float | None = None) -> float | None:
+    """The Mac's output volume in percent, after setting it to `new` if given. None: this output has none."""
+    import ctypes
+
+    class Address(ctypes.Structure):
+        _fields_ = [("what", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("part", ctypes.c_uint32)]
+
+    code = lambda t: int.from_bytes(t.encode(), "big")  # noqa: E731
+    try:
+        ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+
+        def get(thing, what, scope, kind):
+            at, value = Address(code(what), code(scope), 0), kind()
+            size = ctypes.c_uint32(ctypes.sizeof(value))
+            return value.value if ca.AudioObjectGetPropertyData(thing, ctypes.byref(at), 0, None, ctypes.byref(size), ctypes.byref(value)) == 0 else None
+
+        out = get(1, "dOut", "glob", ctypes.c_uint32)
+        if out is None:
+            return None
+        if new is not None:
+            at, value = Address(code("vmvc"), code("outp"), 0), ctypes.c_float(min(1.0, max(0.0, new / 100)))
+            if ca.AudioObjectSetPropertyData(out, ctypes.byref(at), 0, None, 4, ctypes.byref(value)) != 0:
+                return None
+        now = get(out, "vmvc", "outp", ctypes.c_float)
+        return None if now is None else round(100 * now)
+    except Exception:
+        return None
 
 
 def folders_called(name: str) -> list[str]:
@@ -285,7 +357,7 @@ class Executor:
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
         if cmd.verb in {"mark", "sticky", "clear"}:
-            return await self._mark(cmd, res)
+            return await self._mark(cmd, res, frame)
         if self.live and self.system_prompt is not None and cmd.verb in INPUT_VERBS - {"wait", "release"}:
             # Mouse and key events go to whatever is in front, so a prompt could take them.
             if await asyncio.to_thread(self.system_prompt):
@@ -394,6 +466,10 @@ class Executor:
                 res.error = await asyncio.to_thread(open_locally, "Finder") or await self.local_elements.app_in_front("Finder")
                 if res.error is None:
                     res.error = await asyncio.to_thread(self.local_elements.menu, f"Go > {place}")
+            elif louder := re.fullmatch(r"volume:\s*(\d{1,3})", name, re.I):
+                now = await asyncio.to_thread(mac_volume, int(louder[1]))
+                res.error = "this output has no volume of its own: it is set on the speakers or the screen" if now is None else None
+                res.note = None if now is None else f"The Mac's output volume is {now} percent now."
             else:
                 at = town = None
                 site = web_address(name)
@@ -403,7 +479,11 @@ class Executor:
 
                     if town := places.IN_TOWN.fullmatch(name[4:]):
                         at = await places.locate(town.group(2))
+                    elif "," in name:  # "Lakhta Center, Saint Petersburg" is one place, and not the one in Florida
+                        at = await places.locate(name[4:].strip())
                 res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
+                if res.error and "find application" in res.error and (app := await asyncio.to_thread(window_called, name)):
+                    res.error, name = None, app  # a window, by its title
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
                     if site:
@@ -462,6 +542,7 @@ class Executor:
             await asyncio.sleep(0.08)
             while time.monotonic() < end and not await asyncio.to_thread(self.local_elements.takes_typing):
                 await asyncio.sleep(0.03)
+        first_letter, whole = False, cmd
         if cmd.verb == "type" and self.live and hasattr(self.local_elements, "takes_typing") and not await asyncio.to_thread(self.local_elements.takes_typing):
             table = getattr(self.local_elements, "_table", None)
             if getattr(table, "page", "") or hasattr(self.local_elements, "in_list") and await asyncio.to_thread(self.local_elements.in_list):
@@ -473,6 +554,7 @@ class Executor:
                 return res
             res.note = (f'The app shows no text cursor where you typed "{cmd.args["text"][:40]}". Look whether it is there. '
                         'If it is, good, do not type it again; if not, it went nowhere: put the cursor in the field first, with type in "Field" "text", a click or a double click.')
+            first_letter = len(cmd.args["text"]) > 1 and cmd.args["text"][0].isprintable()
         meant = getattr(self.local_elements, "_pid", None)
         if self.live and meant and cmd.verb in {"type", "press", "hold"}:
             mine = await asyncio.to_thread(keyboard_to, meant)
@@ -504,6 +586,19 @@ class Executor:
             self._shortcut_t = time.monotonic()
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
+            if first_letter:
+                # A selected note or cell opens its text with the first letter, and loses
+                # those that come while it does: one letter, then the rest when it is ready.
+                first = replace(cmd, args={**cmd.args, "text": cmd.args["text"][0]})
+                res.events = plan_events(first, mapping, deepcopy(self.held))
+                await self._post_events(res)
+                end = time.monotonic() + 0.4
+                while time.monotonic() < end and not (ready := await asyncio.to_thread(self.local_elements.takes_typing)):
+                    await asyncio.sleep(0.03)
+                if ready:
+                    res.note = None
+                    await asyncio.sleep(0.05)
+                cmd = replace(cmd, args={**cmd.args, "text": cmd.args["text"][1:]})
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
         except Exception as exc:
             res.error = str(exc)
@@ -514,6 +609,7 @@ class Executor:
             home = pointer_position()
         try:
             await self._post_events(res)
+            cmd = whole
             if home is not None and res.error is None:
                 await asyncio.sleep(0.03)  # the app has taken the click by then
                 put_pointer(home)
@@ -730,7 +826,7 @@ class Executor:
         if not quick:
             await asyncio.sleep(seconds * 0.85)
 
-    async def _mark(self, cmd: Command, res: ExecResult) -> ExecResult:
+    async def _mark(self, cmd: Command, res: ExecResult, frame: Frame | None = None) -> ExecResult:
         """Drawing on the screen. It touches no app, so nothing can go wrong by it."""
         if not self.live or self.overlay is None or not self.overlay.running:
             return res
@@ -739,12 +835,21 @@ class Executor:
         elif cmd.verb == "clear":
             self.overlay.clear()
         else:
-            rect = await asyncio.to_thread(self.local_elements.locate, cmd.args["find"]) if self.local_elements else None
-            if rect is None and self.local_elements:  # further up or down: go there first
+            what = cmd.args["find"]
+            rect = None
+            if hasattr(self.local_elements, "control_at"):
+                rect = await asyncio.to_thread(self.local_elements.control_at, what)
+            spot = re.fullmatch(r"\s*(\d{1,4})\s*[, ]\s*(\d{1,4})\s*", what)
+            if rect is None and spot and frame is not None and max(int(spot[1]), int(spot[2])) <= 1000:
+                x, y = Mapping.for_frame(frame).to_global(int(spot[1]) * frame.width // 1000, int(spot[2]) * frame.height // 1000)
+                rect = (x - 18, y - 18, 36, 36)
+            if rect is None and self.local_elements:
+                rect = await asyncio.to_thread(self.local_elements.locate, what)
+            if rect is None and self.local_elements and not what.startswith("#"):  # further up or down: go there first
                 await self._glide(Command("glide", {"way": "to", "px": 0, "find": cmd.args["find"]}, cmd.raw, cmd.index), None, ExecResult(cmd))
                 rect = await asyncio.to_thread(self.local_elements.locate, cmd.args["find"])
             if rect is None:
-                res.error = "that text is not on screen; use a shorter piece of it, exactly as shown"
+                res.error = "that is not on screen; use a shorter piece of the text, exactly as shown, or the control's number: circle #12 \"note\""
                 return res
             self.overlay.mark(cmd.args["kind"], rect, cmd.args["label"])
             self._hand = (rect[0] + rect[2], rect[1] + rect[3], time.monotonic())

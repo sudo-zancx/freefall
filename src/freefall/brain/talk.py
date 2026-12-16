@@ -131,7 +131,9 @@ class Conversation:
 
     async def judge(self, quiet: float = 0.0, task: str = "", typed: bool = False) -> Moment:
         """What the moment calls for."""
-        return read_moment(await self._one(JUDGE, self._view(quiet, task), 24), typed, over=quiet >= LONG)
+        view = self._view(quiet, task)
+        said = await self._one(JUDGE, view, 24) or await self._one(JUDGE, view, 24)  # no answer in time is no judgment
+        return read_moment(said, typed, over=quiet >= LONG)
 
     async def my_turn(self, quiet: float = 0.0) -> bool:
         """Do they want to hear something now, or would a good listener let them go on?

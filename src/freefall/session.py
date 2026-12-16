@@ -129,6 +129,8 @@ class LiveSession:
 
             now = time.monotonic()
             out = [apps_here()] + [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in self.talk[-4:] if now - t < 1200]
+            if made := getattr(self.brain, "made", None):
+                out.append("What you wrote for them so far, the latest last: " + "; ".join(f'in {w}: "{t}"' for w, t in list(made.items())[-5:]))
         if self.call and not self._told_call:
             out.append(CALL_HINT)
         self._opened, self._told_call = True, self.call
@@ -208,8 +210,7 @@ class LiveSession:
             pass  # the companion shows it when they have stopped speaking
         elif result.status in ("done", "asked"):
             overlay.done()
-            just_said = brain.said[-1] if brain.said and not brain._kept_say else ""
-            if result.summary and result.summary not in ("done", just_said):
+            if result.summary and result.summary != "done" and not brain.heard(result.summary):
                 overlay.say(result.summary)
         else:
             overlay.error("Stopped" if result.status == "stopped" else "Couldn't finish")

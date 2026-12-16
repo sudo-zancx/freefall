@@ -242,7 +242,7 @@ class SafetyGuard:
         if self.overwrites(cmd) and not SAYS_OVERWRITE.search(self.task):
             return "this writes over something that is there already, and the user did not ask for that: cancel, or use another name"
         if self.discards(cmd) and not SAYS_DISCARD.search(self.task):
-            return "this throws away something that was never saved, and the user did not ask for that: press Cancel and leave that window open"
+            return "this throws away something that was never saved, and the user did not ask for that: press Cancel, leave that window open and finish with done, telling them it was never saved and asking whether to save it or throw it away"
         if self.new_file(cmd) and not SAYS_SAVE.search(self.task):
             return "the user did not ask for a file: leave the document open as it is"
         if cmd.verb in ("type", "el_type") and SECRET.search(step) or cmd.verb == "el_type" and "Secure" in str(el.get("subrole", "")):

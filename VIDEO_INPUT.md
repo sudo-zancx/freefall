@@ -19,24 +19,32 @@ freefall companion --yes-live
 
 Control-Shift-Space opens the panel. The microphone button starts a call. Esc twice stops everything.
 
-## Talking and working
+## One mind
 
-After each pause the model judges what the moment calls for (`brain/talk.py`, `companion.py`):
+The same model, in the same conversation, talks, thinks and works. After each pause a quick question decides only
+what the moment calls for (`brain/talk.py`, `companion.py`):
 
 - **wait**: the sentence broke off, or it was said to somebody else. Nothing happens.
-- **talk**: they want conversation. It answers in a sentence or two and touches nothing. While they are still
-  telling something it holds the answer back for a few seconds of silence, and new words replace it.
-- **look**: the same about what is in front of them, with a picture of the window.
-- **do**: they asked for something, or said yes to an offer. Only this reaches the part that can act, and not
-  before they have stopped speaking.
+- **talk** or **look**: they want an answer. It may use everything it knows and sees, but no step can run on the Mac.
+- **do**: they asked for something. It works, once they have stopped speaking.
 
-An unclear answer counts as wait. During a job, talk goes on beside the work and only an order reaches it.
-"Stop" works at once and needs no model.
+The mind may disagree: it wants to act in a conversation, or only answers an order. Then it is asked once to read
+the words again, and that decides. On 167 invented moments, 54 of 57 orders were understood and 2 of 103 others
+would have started something. This varies a little from run to run. The question takes about 0.6 s.
 
-Before work starts a second question checks that it was an order and not thinking aloud, in the silence that
-is waited for anyway. On 152 invented moments, 53 of 54 orders were understood, and 1 of the 98 others would
-have started something ("Can you even open apps?"). Each question takes about 0.6 s. Remarks that name other
-people are sometimes taken for talk to them, or the reverse.
+"Stop" works at once and needs no model. While you speak, whatever is being read ahead is dropped, so your words
+do not queue behind a long page.
+
+## Thinking
+
+- Every working reply opens with a thought: what is in front of it, what its last steps really did, what follows.
+- **Stepping back.** After two turns without progress, or ten in a row, it reasons about the job apart from the
+  conversation it is caught in (4 to 10 s), then starts that conversation afresh with the conclusion.
+- **Out of date.** Before it writes facts from memory it is asked whether the world may have moved on. Then it looks
+  them up first.
+- **Second look.** A claim to be done is checked against the window with fresh eyes. On 28 invented endings this
+  caught 8 of 11 wrong ones and held up none of the 17 right ones.
+- **Memory.** It knows which documents it wrote in this call and what is in them.
 
 ## How a turn works
 
@@ -44,7 +52,8 @@ people are sometimes taken for talk to them, or the reverse.
    carries a picture. With it go the names of the controls and the texts, after the first time only what
    changed: in the same window the list costs far more to read than the picture.
 2. **Act.** The model writes one command per line and each runs as it is finished. Controls are pressed by
-   name (`press "Play" of "Yesterday"`), and by position where only the picture shows them.
+   name (`press "Play" of "Yesterday"`). A name that is in no list is read from the picture on this Mac (Apple's
+   Vision) and clicked there. Only then does it aim by position, and it is told what it hit.
 3. **Read before writing.** A reply that looks something up is cut where it starts to note or write up the
    result: it has not been read yet.
 4. **Check.** `done` in the same reply as an action is held until the result has been seen.
@@ -76,7 +85,9 @@ than its own words.
 A short question to the same model decides about steps whose words could matter (`safety/guard.py`).
 Some things are refused whatever it answers: spending money, typing passwords, typing in a terminal,
 answering "are you human" checks, writing over a file or saving a new one that was not asked for.
-Input stops while macOS asks for a permission or a password.
+Closing something that was never saved stops at macOS's question: whether to throw it away is yours to say.
+A click by position is judged by the control that is really there. Keys that force apps to quit, lock the screen or
+log out are refused unless you ask for that. Input stops while macOS asks for a permission or a password.
 
 What is said, read and done in the companion is not kept. With `--log` it goes to the terminal and to `runs/`.
 
@@ -99,8 +110,8 @@ A picture of 768 px adds about 0.25 s to a turn, one of 1280 px about 0.4 to 1.4
 
 ## Known limits
 
-- Music: asking for a mood ("something with more energy") from a page of the Apple Music catalogue often ends in
-  the same search again and again (16 December: "more energy" failed 6 of 6 times, "more chilled" 2 of 6; from a playlist both worked).
+- Music it has to search for can take 10 to 25 s. From a playlist on screen it takes 4 to 9 s.
+- Chess puzzles: it moves the pieces but rarely finds the winning move.
 - It can still misjudge: odd times in a plan, the price of a similar model, the wrong site named as the
   source. Check what matters.
 - Two controls of one name outside any list can cost it an extra turn or two.

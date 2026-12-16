@@ -560,6 +560,7 @@ class LocalElements:
                 table = await asyncio.to_thread(self.reader, f, self._pid)
                 if table is not None:
                     self._table = table
+                    self._table_pid = f.meta.get("focus_pid")
                     hits = [number] if table.get(number) else table.find(name, verb)
                     hits = table.own(hits) if verb == "el_press" else hits
                     if len(hits) == 1:
@@ -603,6 +604,20 @@ class LocalElements:
             queue.extend(list(_attr(AS, elem, "AXChildren") or []))
         return best, _rect(AS, root)
 
+    def control_at(self, name: str) -> tuple[float, float, float, float] | None:
+        """Where a control of the list is (global points), by its #number or name. Many have
+        a name for the list and none to read on screen: a plus sign called "Add List"."""
+        try:
+            import ApplicationServices as AS
+
+            table = self._table
+            m = re.fullmatch(r"\s*(?:[a-z]+\s+)?#(\d+).*", name)
+            hits = [int(m[1])] if m else table.find(name, "el_press")
+            r = _rect(AS, self.ref(hits[0])) if len(hits) == 1 and table.get(hits[0]) else None
+            return r if r and r[2] > 0 and r[3] > 0 else None
+        except Exception:
+            return None
+
     def locate(self, text: str) -> tuple[float, float, float, float] | None:
         """Where `text` stands on screen (global points), or None."""
         try:
@@ -631,7 +646,7 @@ class LocalElements:
 
     def typed_nowhere(self) -> str:
         """After typing: a field by name when the window has some and none of them had the keyboard."""
-        fields = [element_name(el) for el in self._table.elements.values() if el.get("role") in FIELDS and element_name(el)] if self._table is not None else []
+        fields = [element_name(el) for el in self._table.elements.values() if el.get("role") in FIELDS and element_name(el)] if self._table is not None and getattr(self, "_table_pid", self._pid) == self._pid else []
         if not fields:
             return ""
         for _ in range(3):  # a busy app answers late: only a clear no counts

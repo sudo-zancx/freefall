@@ -38,7 +38,7 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
-from .prompt import NATIVE_PROMPT, SECOND_LOOK, build_context, native_context, system_prompt, tally, the_time
+from .prompt import NATIVE_PROMPT, OUT_OF_DATE, SECOND_LOOK, build_context, native_context, system_prompt, tally, the_time
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
@@ -286,6 +286,10 @@ class Brain:
         self._backs = self._no_gain = self._back_turn = 0
         self._thoughts: list[str] = []
         self._looks = 0
+        self.made: dict[str, str] = {}  # window -> how what it wrote there begins, the latest last
+        self._just_wrote, self._page_read, self._recalled, self._claimed = "", False, False, False
+        self._looking: tuple | None = None  # (last action, a second look under way)
+        self._told_them: list[str] = []  # said out loud in this job
         self._same_thought = False
         self.order: bool | None = None
         self._challenged = self.wants_to_act = False
@@ -351,9 +355,56 @@ class Brain:
         self._spoke = True
         self.interrupt("user spoke")
 
+    async def _asks_first(self) -> str:
+        """The question a window puts instead of closing, or ""."""
+        if self.elements is None:
+            return ""
+        for _ in range(4):
+            await asyncio.sleep(0.12)
+            frame = self.ring.newest()
+            table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if frame is not None else None
+            names = [element_name(el) for el in table.elements.values()] if table is not None else []
+            if sum(n.casefold() in ("cancel", "delete", "save", "don't save", "don\u2019t save", "save\u2026") for n in names) >= 2:
+                return next((n for n in names if "?" in n), "whether to save it")[:160]
+        return ""
+
+    async def _out_of_date(self, text: str) -> bool:
+        """Is it about to write down, from memory, something that may be different by now?
+        Asked once per request, and only when it has looked nothing up for it."""
+        ask = getattr(self.provider, "ask", None)
+        if ask is None or not self.order or self.cfg.dry_run or self._recalled or self._page_read or self.table is not None and getattr(self.table, "page", ""):
+            return False
+        self._recalled = True
+        try:
+            said = await ask([{"role": "system", "content": OUT_OF_DATE.format(now=the_time().split(" (")[0].removeprefix("Now: "))},
+                              {"role": "user", "content": f"The user asked: {'; then: '.join([self.task, *self.transcript[-3:]])[:600]}\nIt writes: {text[:1200]}"}], 3.0, 4)
+        except Exception:
+            return False
+        return said.strip(" *\"'").lower().startswith("yes")
+
+    def _look_meanwhile(self, claim: str) -> None:
+        """Have the second look done while the model takes its own."""
+        if self._looking is not None:
+            self._looking[1].cancel()
+        acted = self._last_dispatch_t
+
+        async def look() -> str:
+            await asyncio.sleep(0.4)  # what it did shows by then
+            return await self._second_look(claim)
+
+        self._looking = (acted, asyncio.create_task(look()))
+
     async def _second_look(self, claim: str) -> str:
         """What is wrong with a claim to be done, as fresh eyes see it, or "". Only after
         work on an order, and twice at most."""
+        if self._looking is not None and asyncio.current_task() is not self._looking[1]:
+            (acted, look), self._looking = self._looking, None
+            if acted == self._last_dispatch_t:
+                try:
+                    return await look
+                except (Exception, asyncio.CancelledError):
+                    return ""
+            look.cancel()
         ask = getattr(self.provider, "ask", None)
         if not self.order or ask is None or self._looks >= 2 or self.cfg.dry_run or not any(re.match(r"(press|type|click|double|drag|open|select|set)\b", x) for x in self.confirmed):
             return ""
@@ -365,12 +416,26 @@ class Brain:
         before = [x[:300] for x in self.hints if x.startswith(("Earlier the user asked", "What was said before"))][-2:]
         text = (("Before this: " + " / ".join(before) + "\n" if before else "") + f"The user said: {'; then: '.join(quote(x) for x in [self.task, *self.transcript[-3:]])}\n"
                 f"It did: {'; '.join(self.confirmed[-12:])[:1500]}\nThe front window now: {frame.meta.get('focus') or ''}, titled {quote(getattr(table, 'title', '') or '')}\n"
-                f"{(table.page or table.state_text(limit=200))[:5000]}\nIt is about to say: {quote(claim or 'Done.')}")
+                f"{(table.page or table.state_text(limit=200, long=1500))[:6000]}\nIt is about to say: {quote(claim or 'Done.')}")
         try:
             said = (await ask([{"role": "system", "content": SECOND_LOOK}, {"role": "user", "content": text}], 6.0, 500, "low")).split("<|im_")[0].strip().strip('"*')
         except Exception:
             return ""
         return " ".join(said[3:].lstrip(":, ").split())[:300] if said.lower().startswith("no") and len(said) > 6 else ""
+
+    def _tell(self) -> None:
+        """Say out loud what was kept, unless they have heard as much."""
+        if self._kept_say and self.overlay and self.order is not False:
+            if not self.heard(self._kept_say):
+                self.overlay.say(self._kept_say)
+                self._told_them.append(self._kept_say)
+            self._kept_say = ""
+
+    def heard(self, text: str) -> bool:
+        """Have they been told this already in this job, in much the same words?"""
+        words = lambda t: set(re.findall(r"\w+", t.casefold()))  # noqa: E731
+        new = words(text)
+        return bool(new) and any(len(new & words(x)) >= 0.8 * len(new) for x in self._told_them)
 
     def hush(self, seconds: float = 1.5) -> None:
         """The user speaks: nothing is read ahead now, and what is being read is dropped,
@@ -429,6 +494,11 @@ class Brain:
         self._last_word, self._held_done, self._quiet_after = False, None, False
         self._backs = self._no_gain = self._back_turn = 0
         self._looks = 0
+        self._page_read = self._recalled = self._claimed = False
+        if self._looking is not None:
+            self._looking[1].cancel()
+        self._looking = None
+        self._told_them: list[str] = []
         self._thoughts: list[str] = []
         self._same_thought = False
         self.order: bool | None = None  # what a first quick judgment took the words for: an order, or talk; None: nobody judged
@@ -648,10 +718,9 @@ class Brain:
         elif cmd.verb == "say":
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
-            if self.order is False or self.order and not self._challenged and not self.confirmed:
-                self._kept_say = cmd.args["text"]  # shown with the first step it does, or not at all: it may yet be only words
-            elif self.overlay:
-                self.overlay.say(cmd.args["text"])
+            # Told with the next step it does, or when the turn ends without a claim to be
+            # done. Before a done it is the result, which is told once, after the last look.
+            self._kept_say = cmd.args["text"]
         elif cmd.verb == "inspect" and self.cfg.text_turns and cmd.args.get("w", 0) * cmd.args.get("h", 0) >= 0.8 * frame.width * frame.height:
             # After an action it asks to see the result, which the next turn shows
             # anyway; the picture (about a second) comes when the list is not enough.
@@ -662,12 +731,14 @@ class Brain:
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
         elif cmd.verb == "done" and self._batch_failed:
+            self._claimed = True
             self.print("  done held: a step of this reply did not run")
             self._held_done = cmd.args["text"] or None
             self.feedback.append("You wrote done, but a step before it failed or was refused. See the view and do what is missing.")
         elif cmd.verb == "done" and self.order is False:
             self._done_summary = cmd.args["text"] or " ".join(self.said[-1:]) or "done"  # a word in a conversation claims nothing
         elif cmd.verb == "done":
+            self._claimed = True
             again = self._held_done is not None and self._held_done == cmd.args["text"]
             self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
             if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and self._blind_dones < 3:
@@ -675,6 +746,7 @@ class Brain:
                 # The model has not seen what its last actions did. Take the
                 # claim as a plan, not a fact: one more look decides.
                 self.print("  done held: written before the result of this turn's actions was seen")
+                self._look_meanwhile(cmd.args["text"])
                 self.feedback.append(
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
@@ -711,7 +783,7 @@ class Brain:
                 self.feedback.append(
                     f"You wrote done with {', '.join(wrong)}, but the front window does not show that. Read the texts it "
                     "shows now (find looks through all of a page). If the result is not what the task needs, do it again correctly; else write done with what it shows.")
-            elif not again and (wrong := await self._second_look(cmd.args["text"])):
+            elif (not again or self._looking is not None) and (wrong := await self._second_look(cmd.args["text"])):
                 self.print(f"  done held, on a second look: {wrong}")
                 self._wants_look = True
                 self.feedback.append(f"You were about to say you are done. Somebody who looked at the window with fresh eyes says: {wrong} Look for yourself. If they are right, put it right; if not, write the same done again.")
@@ -754,14 +826,22 @@ class Brain:
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
-        if self._kept_say and self.overlay and cmd.verb in MUTATING and self.order:
-            self.overlay.say(self._kept_say)
-            self._kept_say = ""
+        if cmd.verb in MUTATING:
+            self._tell()
         if self.overlay and cmd.verb in MUTATING:
             self.overlay.label("Working", self._doing(cmd))
+        if cmd.verb in ("type", "el_type") and len(cmd.args["text"]) > 60 and await self._out_of_date(cmd.args["text"]):
+            self.confirmed.append(f"{cmd.as_written[:60]} (not typed)")
+            self._batch_failed = True
+            self.print("  not typed: from memory, and the world may have moved on")
+            self.feedback.append("Not typed yet: you were writing this from memory, which ends long before today, and there may be something newer. Look it up first (open \"web: ...\"), "
+                                 "note what it says, then come back here and write it as it is now.")
+            return
         res = await self.executor.execute(cmd, frame)
         if cmd.verb in ("type", "el_type") and res.error is None:
             self._wrote += "\n" + cmd.args["text"]
+            if len(cmd.args["text"]) > 40 and not self.cfg.dry_run:
+                self._just_wrote = cmd.args["text"]
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
@@ -787,10 +867,12 @@ class Brain:
         if res.error is None and not self.cfg.dry_run and self.cfg.text_turns and shuts(cmd):
             # Said out loud: the next turn shows another tab or window, which looks just like one still to close.
             gone = getattr(self.table, "title", "") or "what was in front"
-            self.closed.append(gone)
+            asks = await self._asks_first()
+            if not asks:
+                self.closed.append(gone)
             if self.guard is not None:
                 self.guard.closed = self.closed
-            self.feedback.append(f'Closed: "{gone}". What is in front now is a different one that was there before: it stays, unless the user asked for that too.')
+            self.feedback.append(f'"{gone}" is still open: it asks {quote(asks)} first. Whether to throw anything away is for the user to say, not for you.' if asks else f'Closed: "{gone}". What is in front now is a different one that was there before: it stays, unless the user asked for that too.')
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
@@ -954,7 +1036,7 @@ class Brain:
         page = getattr(self.table, "page", "")
         if not self.cfg.text_turns or self._shown is None and not page:
             return []  # only a picture: nothing to hold it against
-        there = "\n".join([self._shown or self.table.state_text(limit=200), page, the_time(), *self.said, *self._answers[-6:]])
+        there = "\n".join([self._shown or self.table.state_text(limit=200), page, the_time(), *self.said, *self._answers[-6:], *self.confirmed[-12:]])
 
         def numbers(t: str) -> set[str]:
             return {m.replace(",", "").rstrip(".") for m in re.findall(r"\d[\d,]*(?:\.\d+)?", t)}
@@ -1227,6 +1309,12 @@ class Brain:
             if menus and (menus != self._menus or turn == 1):
                 self._menus = menus
                 self.feedback.append(f"This window names few controls; its menu commands work with press, surer than a click: {menus}")
+        if self._just_wrote and table is not None:
+            # What it made and where, for "the document you wrote" long after.
+            where = f"{frame.meta.get('focus') or 'an app'}, window {quote(getattr(table, 'title', '') or '')}"
+            self.made.pop(where, None)
+            self.made[where] = " ".join(self._just_wrote.split())[:80]
+            self._just_wrote = ""
         self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n\n\n" + "\n".join(self._notes())
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
         self._look = look or bool(ahead_seq) or not native or as_seen and not words_first
@@ -1243,6 +1331,7 @@ class Brain:
                 done=tally(self.confirmed) if turn > 2 else "", plan=self._plan_line(), says=self.order is not None, think=self.order is True,
             )
             self._told = len(self.confirmed)
+            self._page_read = self._page_read or bool(getattr(table, "page", ""))
             if self.guard is not None:
                 self.guard.page = getattr(table, "page", "") or ""
                 self.guard.texts = table.state_text(limit=200) if table is not None else ""
@@ -1300,7 +1389,7 @@ class Brain:
                     watchers.append(w)
                     self._watchers.append(w)
 
-        self._batch_failed = False
+        self._batch_failed = self._claimed = False
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
@@ -1956,6 +2045,9 @@ class Brain:
                     break
                 result.status, result.summary = "done", summary
                 break
+            if not self._claimed and self.confirmed:
+                self._tell()
+            self._kept_say = ""
             # Let the screen react before the next observation.
             await self._settle()
             if self.cfg.text_turns and not self.cfg.dry_run and not self._spoke and not self.killswitch.stopped:

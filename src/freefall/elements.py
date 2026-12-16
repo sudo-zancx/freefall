@@ -297,8 +297,8 @@ class ElementTable:
             out.append(f"{line} @{cx},{cy}")
         return out
 
-    def state_text(self, limit: int = 40) -> str:
-        """Names and values for a decision question ("App state ...")."""
+    def state_text(self, limit: int = 40, long: int = PROMPT_VALUE_CHARS) -> str:
+        """Names and values for a decision question ("App state ..."). Values are cut after `long`."""
         parts = []
         for n, el in list(self.elements.items())[:limit]:
             name, value = element_name(el), el.get("value")
@@ -306,7 +306,7 @@ class ElementTable:
                 continue
             s = f"{element_role(el)} {quote(name[:40])}" if name else element_role(el)
             if value and value != name:
-                s += f" = {quote(value[:PROMPT_VALUE_CHARS])}"
+                s += f" = {quote(value[:long])}" + (" (goes on)" if len(value) > long else "")
             parts.append(s)
         return "; ".join(parts)
 
