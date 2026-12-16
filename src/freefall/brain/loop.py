@@ -233,6 +233,7 @@ class Brain:
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.overlay = None  # overlay.Overlay for a run without the app
         self._number_hold = False
+        self._answers: list[str] = []  # what earlier requests of this conversation came to
         self.before: list[str] = []  # earlier requests in this sitting and what came of them
         self.desk = None  # capture.desk.desk: the screens, what shows on them, where the user's mouse is
         self._fresh_words = False
@@ -324,6 +325,7 @@ class Brain:
         self._last_word, self._held_done, self._quiet_after = False, None, False
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before, self._marked = {}, [], set()
+        self._number_hold = False
         if self.guard is not None:
             self.guard.closed, self.guard.typed = [], ""
         self.interrupted.clear()
@@ -550,14 +552,15 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the view now: "
                     "if every step of the task took effect, write done; otherwise do what is missing."
                 )
-            elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold and not self._pages[0]:
+            elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold and not again:
                 self._number_hold = True  # ask once: the figure may come from an earlier window
                 self.print(f"  done held: {', '.join(wrong)} is not on screen")
                 self.feedback.append(
                     f"You wrote done with {', '.join(wrong)}, but the front window does not show that. Read the texts it "
-                    "shows now. If the result is not what the task needs, do it again correctly; else write done with what it shows.")
+                    "shows now (find looks through all of a page). If the result is not what the task needs, do it again correctly; else write done with what it shows.")
             else:
                 self._done_summary = cmd.args["text"] or "done"
+                self._answers.append(cmd.args["text"])
 
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
@@ -742,13 +745,15 @@ class Brain:
     def _unseen_numbers(self, text: str) -> list[str]:
         """Numbers a done line claims that neither the task nor the controls
         and texts of this turn's window contain."""
-        if not self.cfg.text_turns or self._shown is None:
-            return []
+        page = getattr(self.table, "page", "")
+        if not self.cfg.text_turns or self._shown is None and not page:
+            return []  # only a picture: nothing to hold it against
+        there = "\n".join([self._shown or self.table.state_text(limit=200), page, the_time(), *self.said, *self._answers[-6:]])
 
         def numbers(t: str) -> set[str]:
             return {m.replace(",", "").rstrip(".") for m in re.findall(r"\d[\d,]*(?:\.\d+)?", t)}
 
-        return sorted(numbers(text) - numbers(self.task) - numbers(self._shown))
+        return sorted(numbers(text) - numbers(self.task) - numbers(there))
 
     @staticmethod
     def _doing(cmd: Command) -> str:

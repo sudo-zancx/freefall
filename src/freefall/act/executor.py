@@ -344,6 +344,9 @@ class Executor:
             behind = 0.08 - (time.monotonic() - self._keys_t)
             if behind > 0:
                 await asyncio.sleep(behind)  # keys still on their way to the app
+            if cmd.verb == "find" and hasattr(self.local_elements, "page_ready"):
+                await asyncio.sleep(0.15 if time.monotonic() - self._keys_t > 1 else 0.4)  # a page just asked for has to start loading
+                await self.local_elements.page_ready()
             do = getattr(self.local_elements, cmd.verb)
             args = (cmd.args["text"],) if cmd.verb != "place" else (cmd.args["text"], cmd.args["where"], cmd.args["screen"])
             res.posted_t = self.clock.now()

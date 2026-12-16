@@ -225,3 +225,22 @@ Not covered: web pages, long multi-app tasks and repeated runs for reliability f
 |---|---|---|---|---|
 | Without pictures | 1,416 | 128 | 143 | 32 s |
 | With pictures on request | 3,056 | 256 | 253 | 51 s |
+
+## One live session, and what the harness used to hide, 15 and 16 December 2026
+
+- A call is one `LiveSession` (`session.py`): between requests the screen is read ahead, so a request sends only its words.
+- All the text an app offers now reaches the model: headings, rows an app draws itself (a forecast), long names to their end
+  (where ratings stand), and what is out of view, marked above, below or to the side.
+- New commands: `find`, `select`, `place`. `open` also takes a folder by name.
+- Scrolling moves the largest pane that really scrolls, not a side list and not a map (there the wheel zooms).
+- After typing in a search field the list is read once it stands still.
+- An answer held back once and given again word for word stands. A run that goes in circles gets one turn to answer.
+- Numbers in an answer that are neither in the window, its page, the request nor earlier answers are questioned once.
+- The guard blocks overwriting a file, or saving an untitled document, unless the user's words ask for it.
+
+Tried and dropped: a second model call that judges each answer. With the screen text it rejected about half of 52 past
+answers, most of them right; without it, it missed every wrong answer it was given.
+
+Known limits: Maps searches for a town whose name is also a business name ("hotel in York") can return places elsewhere,
+and he may accept them. The server is slower for the first minutes after loading. Voice was tested with one synthetic
+voice, clean and with noise about 15 dB below it, not with a person in a room.
