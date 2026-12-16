@@ -138,14 +138,21 @@ def glimpse_of(frame: Frame) -> bytes:
         return b""
 
 
+def elsewhere(shown: Frame, now: Frame) -> bool:
+    """Is it another window, or the same one in another place or size? Then no spot of `shown` can be trusted."""
+    a, b = shown.display, now.display
+    where = lambda d: d and (d.x, d.y, d.width_pt, d.height_pt)  # noqa: E731
+    return ((shown.width, shown.height) != (now.width, now.height) or a is not None and b is not None and where(a) != where(b)
+            or shown.meta.get("focus_pid") != now.meta.get("focus_pid"))
+
+
 def moved_on(shown: Frame, now: Frame, at: tuple[float, float] | None = None, pixels: int = 60) -> bool:
     """Is `now` another picture than `shown`? With `at` (pixels of `shown`), only around that spot.
     Counted in full-size pixels, so one changed word is seen and a blinking caret is not."""
     if now.seq <= shown.seq:
         return False
-    a, b = shown.display, now.display
-    if (shown.width, shown.height) != (now.width, now.height) or a is not None and b is not None and (a.x, a.y) != (b.x, b.y):
-        return True  # another window, or the same one somewhere else
+    if elsewhere(shown, now):
+        return True
     if now.jpeg == shown.jpeg:
         return False
     from PIL import Image, ImageChops

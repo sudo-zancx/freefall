@@ -14,6 +14,12 @@ class FrameRing:
         self._lock = threading.Lock()
         self._seq = 0
         self.last_changed_t: float | None = None
+        self.fed = False  # a running capture keeps the newest frame confirmed
+
+    def age(self, now: float) -> float:
+        """Seconds since the capture last saw the screen. 0 when nothing feeds this ring."""
+        f = self.newest()
+        return now - max(f.t, f.meta.get("verified_t", f.t)) if self.fed and f is not None else 0.0
 
     def push(self, frame: Frame, *, seq: int | None = None) -> Frame:
         with self._lock:

@@ -66,11 +66,19 @@ class SCKBackend:
     def _content(self):
         import ScreenCaptureKit as SCK
 
-        content, error = _wait(
-            lambda h: SCK.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
-                False, True, h
-            )
-        )
+        # It answers in about 0.03 s or never. Never happens while a second process with the same
+        # identity captures too (two Pythons, so two Freefalls): macOS then cuts them off in turn.
+        for left in (2, 1, 0):
+            try:
+                content, error = _wait(
+                    lambda h: SCK.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
+                        False, True, h
+                    ), timeout=0.7 if left else 3.0
+                )
+                break
+            except CaptureError:
+                if not left:
+                    raise
         if content is None:
             raise CaptureError(f"no shareable content (Screen Recording permission?): {error}")
         return content
@@ -111,6 +119,9 @@ class SCKBackend:
         return _cgimage_to_pil(image)
 
 
+SILENT_S = 1.0  # a running stream says something about 20 times a second
+
+
 class SCKStreamBackend(SCKBackend):
     """A running ScreenCaptureKit stream. The system pushes a frame whenever
     the screen content changes (at most `fps` a second); `grab` hands out the
@@ -130,12 +141,14 @@ class SCKStreamBackend(SCKBackend):
         self._arrived = threading.Event()
         self.frames_delivered = 0  # complete frames the stream has pushed
         self.last_frame_at: float | None = None
+        self.alive_at: float | None = None  # the stream said anything at all, also that nothing has changed
 
     def _on_sample(self, sample_buffer) -> None:
         import CoreMedia as CM
         import Quartz as Q
         import ScreenCaptureKit as SCK
 
+        self.alive_at = time.monotonic()
         info = CM.CMSampleBufferGetSampleAttachmentsArray(sample_buffer, False)
         status = info[0].get(SCK.SCStreamFrameInfoStatus) if info else None
         if status is not None and int(status) != SCK.SCFrameStatusComplete:
@@ -171,7 +184,7 @@ class SCKStreamBackend(SCKBackend):
         cfg.setQueueDepth_(3)
         cfg.setPixelFormat_(0x42475241)  # kCVPixelFormatType_32BGRA
         cfg.setMinimumFrameInterval_(CM.CMTimeMake(1, max(1, int(round(self.fps)))))
-        self._ci = None
+        self._ci = self.alive_at = None
         self._arrived.clear()
         self._latest = None
         output = _stream_output_class().alloc().init()
@@ -180,14 +193,21 @@ class SCKStreamBackend(SCKBackend):
         ok, error = stream.addStreamOutput_type_sampleHandlerQueue_error_(output, SCK.SCStreamOutputTypeScreen, None, None)
         if not ok:
             raise CaptureError(f"could not attach to the screen stream: {error}")
-        (error,) = _wait(lambda hnd: stream.startCaptureWithCompletionHandler_(hnd))
-        if error is not None:
-            raise CaptureError(f"screen stream did not start (Screen Recording permission?): {error}")
         self._stream, self._output, self._key = stream, output, (display.display_id, max_edge)
+        told: list = []
+        stream.startCaptureWithCompletionHandler_(lambda error: told.append(error))  # it takes no built-in function
+        # Its answer can get lost the same way. A first picture is as good; with neither, start afresh.
+        end = time.monotonic() + 1.5
+        while not told and not self._arrived.wait(0.01) and time.monotonic() < end:
+            pass
+        if told and told[0] is not None or not told and not self._arrived.is_set():
+            self.close()
+            raise CaptureError(f"screen stream did not start (Screen Recording permission?): {told[0] if told else 'no answer'}")
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
-        if self._stream is None or self._key != (display.display_id, max_edge):
-            self._start(display, max_edge)
+        silent = self.alive_at is not None and time.monotonic() - self.alive_at > SILENT_S
+        if self._stream is None or self._key != (display.display_id, max_edge) or silent:
+            self._start(display, max_edge)  # a stream that died keeps its last picture: never pass that off as now
         if self._latest is None and not self._arrived.wait(3.0):
             raise CaptureError("the screen stream delivered no frame")
         with self._lock:

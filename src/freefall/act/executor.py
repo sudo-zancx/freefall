@@ -20,6 +20,7 @@ from .events import HeldState, OSEvent, plan_events, release_all
 from .mapping import Mapping
 from .shell import NEW
 
+TAKEN_OVER = "the user took the mouse or keyboard"
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
 
@@ -363,6 +364,7 @@ class Executor:
         self.overlay = None  # overlay.Overlay: shows each action where it happens
         self.shells = None  # act.shell.OwnShells, where Freefall may have terminal windows of its own
         self.still_true = None  # (command, frame) -> bool: is the picture it was aimed at still on screen?
+        self.taken_over = None  # () -> bool: has the user just used the mouse or the keyboard?
         self._pressed = ("", 0.0)  # the control pressed last, by name, and when
         self.local_open = False  # `open "App"` launches or activates the app
 
@@ -847,6 +849,9 @@ class Executor:
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 return
+            if self.taken_over is not None and self.taken_over():
+                res.error = TAKEN_OVER
+                break
             u = min(1.0, (time.monotonic() - start) / seconds)
             e = u * u * (3 - 2 * u) if u < 0.2 else 1 - (1 - u) ** 3 * (1 - 0.104) / 0.512
             tx, ty = round(dx * e), round(dy * e)
@@ -915,6 +920,9 @@ class Executor:
                 await asyncio.sleep(0.015)  # let the target see hover before the press
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
+                break
+            if self.taken_over is not None and self.taken_over():
+                res.error = TAKEN_OVER
                 break
             self.backend.post(ev)
             if ev.kind == "key_down" and ev.key not in self.held.keys:

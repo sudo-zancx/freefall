@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import secrets
 import time
 from typing import AsyncIterator, Sequence
 
@@ -95,6 +96,7 @@ class OpenAICompatibleProvider:
         self.video_frames = max(4, video_frames)  # video readers sample at least 4 frames
         self.video_history = max(1, video_history)
         self.video_fps = 2
+        self._name = f"freefall-{secrets.token_hex(6)}"
         self._system: str | None = None
         self._turns: list[dict] = []
         self._base: list[dict] = []  # the opening every conversation shares once `warm` has run
@@ -104,7 +106,7 @@ class OpenAICompatibleProvider:
         self.observe_max = 3  # clips one turn may open with
         self._pending: list[dict] = []
         self._pending_seq = 0
-        self._pending_glimpse = b""  # what the last of them looks like
+        self._pending_frame: Frame | None = None  # what the last of them shows
         self._observing: asyncio.Future | None = None
         self._streaming = False
         self.observed = 0  # clips read ahead so far
@@ -130,7 +132,7 @@ class OpenAICompatibleProvider:
         payload = {"model": self.model, "max_tokens": max_tokens, "temperature": 0, "stream": False, "messages": messages}
         if effort or self.reasoning_effort:
             payload["reasoning_effort"] = effort or self.reasoning_effort
-        reply = await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
+        reply = await post_json(f"{self.base_url}/chat/completions", headers=self.headers(aside=True), payload=payload,
                                 base_url=self.base_url, timeout=timeout)
         return str(reply["choices"][0]["message"].get("content") or "")
 
@@ -230,7 +232,7 @@ class OpenAICompatibleProvider:
         self._pending += parts
         if screen:
             self._pending_seq = screen[-1].seq
-            self._pending_glimpse = clips.glimpse_of(screen[-1])
+            self._pending_frame = screen[-1]
         self.observed += 1
         self.observe_ms = round((time.monotonic() - started) * 1000, 1)
         return True
@@ -281,7 +283,7 @@ class OpenAICompatibleProvider:
                 return False  # reading ahead is best effort; the turn reads the clip itself
             self._pending.append(part)
             self._pending_seq = screen[-1].seq
-            self._pending_glimpse = clips.glimpse_of(screen[-1])
+            self._pending_frame = screen[-1]
             self.observed += 1
             self.observe_ms = round((time.monotonic() - started) * 1000, 1)
             return True
@@ -302,10 +304,9 @@ class OpenAICompatibleProvider:
         screen = [f for f in images if f.seq > 0]  # what was on screen at each sample time
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
         ahead = list(self._pending)  # clips `observe` already had the server read
-        # A clip read ahead still shows the screen unless a changed frame came after it.
-        # Compared by looking: `screen` is sampled, and a change between two samples marks neither.
-        known = bool(ahead) and bool(screen) and (screen[-1].seq <= self._pending_seq or self._pending_glimpse != b"" and not any(
-            f.seq > self._pending_seq and f.changed for f in screen) and not clips.differs(clips.glimpse_of(screen[-1]), self._pending_glimpse))
+        # What was read ahead still shows the screen unless something changed since, be it one word.
+        known = bool(ahead) and bool(screen) and (screen[-1].seq <= self._pending_seq or self._pending_frame is not None and not any(
+            f.seq > self._pending_seq and f.changed for f in screen) and not clips.moved_on(self._pending_frame, screen[-1]))
         fresh = [] if not screen or known else [self._screen_part(screen)]
         image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
         text_part = [{"type": "text", "text": text}] if text else []
@@ -322,8 +323,13 @@ class OpenAICompatibleProvider:
         payload = self._base_payload(user, max_tokens, stream=True)
         return payload, user, screen[-1].seq if screen else self._last_seq
 
-    def headers(self) -> dict[str, str]:
+    def headers(self, aside: bool = False) -> dict[str, str]:
         h = {"content-type": "application/json"}
+        if self.screen_input == "video":
+            # Two names, so that a short question beside the conversation never takes its place in
+            # the server's cache (Basalt 0.7.3, seven turns: first word after 0.33 s each time
+            # against 1.0 to 1.5 s, more with every turn). Servers that do not know it ignore it.
+            h["x-session-id"] = self._name + ("-aside" if aside else "")
         if self._key:
             h["authorization"] = f"Bearer {self._key}"
         return h

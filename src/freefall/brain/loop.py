@@ -22,7 +22,7 @@ from ..act.executor import ExecResult, web_address, what_is_at
 from ..act.mapping import Mapping
 from ..act.places import IN_TOWN
 from ..clock import ActionTiming, SessionClock
-from ..capture.clip import differs, glimpse_of, moved_on, sample_window
+from ..capture.clip import differs, elsewhere, glimpse_of, moved_on, sample_window
 from ..elements import FIELDS
 from ..commands import (
     MARK_VERBS,
@@ -50,6 +50,10 @@ MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop write
 from ..act.webpage import changes, open_choices  # noqa: E402
 
 PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
+
+
+
+BLIND_S = 1.0  # the capture confirms what is on screen 20 times a second; after this long without, nobody knows
 
 
 @dataclass
@@ -304,8 +308,12 @@ class Brain:
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
-        self._outdated = ""  # the step of this reply that was aimed at a picture no longer true
+        self._outdated = self._outdated_raw = ""  # the step of this reply that was aimed at a picture no longer true
         self._view_moved = self._spot_moved = 0  # how often in a row a step was held for that
+        self._let_by: Command | None = None  # a step that may run although its window moves by itself
+        self._saw: Frame | None = None  # what the last picture the model got was made from
+        self._turn_frame: Frame | None = None
+        self.executor.taken_over = lambda: self.interrupted.is_set() and not self._spoke
         self._last_word = False  # told to answer with what it has
         self._repeats = 0  # identical replies in a row after the first
         self._refusals = 0  # steps the user did not allow
@@ -509,7 +517,7 @@ class Brain:
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
-        self._outdated, self._view_moved, self._spot_moved = "", 0, 0
+        self._outdated, self._view_moved, self._spot_moved, self._let_by = "", 0, 0, None
         self._backs = self._no_gain = self._back_turn = 0
         self._looks = 0
         self._page_read = self._recalled = self._claimed = False
@@ -866,6 +874,7 @@ class Brain:
             return
         res = await self.executor.execute(cmd, frame) if self._still_true(cmd, frame) else None
         if res is None or self._outdated:
+            self._outdated_raw = cmd.raw
             self.confirmed.append(f"{cmd.as_written} (not done)")
             self._batch_failed = self._wants_look = True
             self.print("  not done: the window changed after the picture it was aimed at")
@@ -1364,6 +1373,8 @@ class Brain:
         self._look = look or bool(ahead_seq) or not native or as_seen and not words_first
         if look or ahead_seq:
             self._pictured = glimpse
+            self._saw = frame
+        self._turn_frame = frame
         if native:
             title = getattr(table, "title", "")
             self._amounts |= set(amounts("\n".join(self.feedback) + "\n" + (table.state_text(limit=200) if table is not None else "")))
@@ -1429,8 +1440,11 @@ class Brain:
                     self._batch_failed = True
                     continue
                 cmd, timing, assessment = item
-                if self._outdated:
-                    continue  # what comes after a step that no longer fits was meant for the same old picture
+                if self._outdated and cmd.verb != "release":
+                    # What comes after a step that no longer fits was meant for the same old picture.
+                    assessment.cancel()
+                    self.confirmed.append(f"{cmd.as_written} (not done)")
+                    continue
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
                 await self._dispatch(cmd, timing, frame, assessment)
@@ -1442,7 +1456,7 @@ class Brain:
                     self._watchers.append(w)
 
         self._batch_failed = self._claimed = False
-        self._outdated = ""
+        self._outdated = self._outdated_raw = ""
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
@@ -1667,6 +1681,9 @@ class Brain:
         view = (reply, getattr(self.table, "title", ""), tuple(x for x in self._listed or () if not x.startswith(("slider ", "progressindicator ")) and not re.search(r"\d:\d\d", x)), hash("\n".join(self._pages[0])))
         if (over or self._outdated) and (turns := getattr(self.provider, "_turns", None)) and turns[-1].get("role") == "assistant":
             # What ran, not the hundred lines after it: a model goes on the way it sees itself write.
+            if self._outdated:
+                held = next((i for i, x in enumerate(kept) if x in (self._outdated, self._outdated_raw)), len(kept) - 1)
+                kept = kept[:held + 1]
             turns[-1] = {"role": "assistant", "content": "\n".join(kept)}
         self._tried[view] = self._tried.get(view, 0) + 1
         # The same words on a picture that has moved on is not repeating itself, up to a point.
@@ -1710,13 +1727,25 @@ class Brain:
 
     def _still_true(self, cmd: Command, frame: Frame | None) -> bool:
         """Is the picture a step was aimed at still what is on screen? Asked again by the
-        executor when the pointer has arrived. Only for the first step of a reply: what the
-        later ones find is what the first one did. A window that moves by itself (a video, a
-        timer) would hold every step, so after two in a row only the spot itself counts."""
-        if cmd.verb not in ("click", "double", "drag") or frame is None or not self.cfg.text_turns or self.cfg.dry_run or self._turn_mutated:
+        executor when the pointer has arrived. Another window, or the same one elsewhere,
+        holds any step. Pixels count for the first step of a reply (what the later ones find
+        is what the first one did) and for a picture taken after the last action. A window that
+        moves by itself (a video, a timer) would hold every step, so after two in a row only the
+        spot itself counts, and a spot that never stands still is clicked in the end."""
+        aimed = cmd.verb in ("click", "double", "drag") or cmd.verb == "hold" and cmd.args.get("key") == "mouse"
+        if not aimed or frame is None or not self.cfg.text_turns or self.cfg.dry_run:
             return True
         now = self.ring.newest()
-        if now is None or not moved_on(frame, now):
+        if now is None:
+            return True
+        if frame is self._turn_frame and self._saw is not None:
+            frame = self._saw  # the picture it had, if this turn came without a new one
+        if self.ring.age(self.clock.now()) > BLIND_S or elsewhere(frame, now) and now.seq > frame.seq:
+            self._outdated = cmd.as_written
+            return False
+        if self._let_by is cmd or self._turn_mutated and frame.t <= (self._last_dispatch_t or 0):
+            return True
+        if not moved_on(frame, now):
             self._view_moved = self._spot_moved = 0
             return True
         spots = [(cmd.args[f"x{k}"], cmd.args[f"y{k}"]) for k in ("", 1, 2) if f"x{k}" in cmd.args]  # a drag has two ends
@@ -1725,7 +1754,7 @@ class Brain:
         elif self._view_moved < 2:
             self._view_moved += 1
         else:
-            self._spot_moved = 0
+            self._spot_moved, self._let_by = 0, cmd
             return True
         self._outdated = cmd.as_written
         return False

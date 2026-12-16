@@ -42,6 +42,7 @@ class Capturer:
         self.on_frame = on_frame
         # (name, rect in global points) of the region to send instead of the whole display
         self.view = view
+        self.ring.fed = True  # from now on an old picture means trouble, not a still screen
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
@@ -70,8 +71,10 @@ class Capturer:
         self.stats["grabs"] += 1
         self.stats["grab_ms"] = round((t1 - t0) * 1000, 1)
         last = self.ring.newest()
-        if last is not None and last.display is not None and (last.display.x, last.display.y) != (display.x, display.y):
-            self.gate.last_thumb = None  # a window that only moved looks the same, but a click there would miss
+        if last is not None and last.display is not None and (
+                (last.display.x, last.display.y, last.display.width_pt, last.display.height_pt) != (display.x, display.y, display.width_pt, display.height_pt)
+                or last.meta.get("focus_pid", focus_pid) != focus_pid):
+            self.gate.last_thumb = None  # a window that only moved may look the same, but a click there would miss
         keep, changed, score = self.gate.check(img, t)
         if not keep:
             # The screen still matches the newest kept frame: record that so the
