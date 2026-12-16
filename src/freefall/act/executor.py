@@ -99,6 +99,10 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
         argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
     elif address := maps_address(target, at):
         argv = ["/usr/bin/open", address]
+    elif m := re.fullmatch(r"\s*music:\s*(.+?)\s*", target, re.I):
+        from urllib.parse import quote
+
+        argv = ["/usr/bin/open", f"music://music.apple.com/search?term={quote(m[1], safe='')}"]
     elif address := web_address(target):
         argv = ["/usr/bin/open", address]  # a new tab in the user's own browser
     elif target.startswith("-") or "/" in target or ":" in target:
@@ -117,9 +121,10 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
     return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
 
 
-def window_called(title: str) -> str | None:
-    """Bring the window of that title to the front, whatever app it is in: the app's name, or None.
-    Its whole title first, then the one window that has the words in it."""
+def window_called(title: str) -> tuple[str | None, str]:
+    """Bring the window of that title to the front, whatever app it is in: (the app's name, "").
+    Its whole title first, then the one window that has the words in it. "TextEdit, Untitled 2"
+    names the app too. (None, why) when there is none or which one is open to doubt."""
     import time as clock
 
     try:
@@ -128,11 +133,14 @@ def window_called(title: str) -> str | None:
 
         from .ax import _attr
 
-        want, found = " ".join(title.casefold().split()), []
+        only, _, rest = title.partition(",")
+        apps = {str(a.localizedName() or "").casefold() for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications() if a.activationPolicy() == 0}
+        only = only.strip().casefold() if rest and only.strip().casefold() in apps else ""
+        want, found = " ".join((re.sub(r"^\s*window\s+", "", rest).strip(' "') if only else title).casefold().split()), []
         if len(want) < 3:
-            return None
+            return None, ""
         for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
-            if app.activationPolicy() != 0:
+            if app.activationPolicy() != 0 or only and str(app.localizedName() or "").casefold() != only:
                 continue
             e = AS.AXUIElementCreateApplication(app.processIdentifier())
             AS.AXUIElementSetMessagingTimeout(e, 0.2)
@@ -142,7 +150,7 @@ def window_called(title: str) -> str | None:
                     found.append((name != want, app, e, w))
         exact = [f for f in found if not f[0]] or found
         if len(exact) != 1:
-            return None
+            return None, ("several windows are called that, say which: " + ", ".join(f'open "{f[1].localizedName()}, {_attr(AS, f[3], "AXTitle")}"' for f in exact[:5])) if exact else ""
         _, app, e, w = exact[0]
         if _attr(AS, w, "AXMinimized"):
             AS.AXUIElementSetAttributeValue(w, "AXMinimized", False)
@@ -153,9 +161,9 @@ def window_called(title: str) -> str | None:
             clock.sleep(0.05)
             if _attr(AS, e, "AXMainWindow") == w:
                 break
-        return str(app.localizedName() or "") or None
+        return str(app.localizedName() or "") or None, ""
     except Exception:
-        return None
+        return None, ""
 
 
 def mac_volume(new: float | None = None) -> float | None:
@@ -352,6 +360,7 @@ class Executor:
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
         self._hand = (0.0, 0.0, 0.0)  # where Freefall's pointer went last (global points), and when it got there
         self.overlay = None  # overlay.Overlay: shows each action where it happens
+        self._pressed = ("", 0.0)  # the control pressed last, by name, and when
         self.local_open = False  # `open "App"` launches or activates the app
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
@@ -379,6 +388,8 @@ class Executor:
                     res.error = ASKING
                     return res
             el, n = cmd.args["element"], cmd.args["el"]
+            if cmd.verb == "el_press":
+                self._pressed = (element_name(el), time.monotonic())
             if not n:  # a control that was not on screen when the line was written
                 if not self.live:
                     return res
@@ -482,8 +493,9 @@ class Executor:
                     elif "," in name:  # "Lakhta Center, Saint Petersburg" is one place, and not the one in Florida
                         at = await places.locate(name[4:].strip())
                 res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
-                if res.error and "find application" in res.error and (app := await asyncio.to_thread(window_called, name)):
-                    res.error, name = None, app  # a window, by its title
+                if res.error and "find application" in res.error:
+                    app, why = await asyncio.to_thread(window_called, name)  # a window, by its title
+                    res.error, name = (None, app) if app else (why or res.error, name)
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
                     if site:
@@ -491,6 +503,7 @@ class Executor:
                         if res.error is None and not await self.local_elements.page_up(site, before):
                             res.note = f"{name} is still loading. Wait for it; opening it again only makes another tab."
                     else:
+                        name = "Music" if name.lower().startswith("music:") else name
                         res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
                     if res.error is None and town:
                         res.note = (f"Maps searched around {places.LAST}. If another town of that name is meant, add its country." if at and places.LAST else "" if at else
@@ -549,9 +562,16 @@ class Executor:
                 # In a list loose letters jump from row to row.
                 # On a web page loose letters are shortcuts of the site, or go nowhere.
                 fields = [element_name(el) for el in table.elements.values() if el.get("role") in FIELDS and element_name(el)]
+                if len(fields) == 1 and not getattr(table, "page", ""):
+                    return await self._into_field(cmd, frame, fields[0])
                 res.error = ("no field here has the text cursor, so nothing was typed; name the field: "
                              + (", ".join(f'type in "{f[:40]}" "..."' for f in fields[:4]) or "none is listed, so click it first"))
                 return res
+            pressed, at = self._pressed
+            if pressed and time.monotonic() - at < 3:  # press "Search", then type: it meant the field of that name
+                into = await self._into_field(cmd, frame, pressed)
+                if into.error is None:
+                    return into
             res.note = (f'The app shows no text cursor where you typed "{cmd.args["text"][:40]}". Look whether it is there. '
                         'If it is, good, do not type it again; if not, it went nowhere: put the cursor in the field first, with type in "Field" "text", a click or a double click.')
             first_letter = len(cmd.args["text"]) > 1 and cmd.args["text"][0].isprintable()
@@ -655,6 +675,16 @@ class Executor:
             return
         gx, gy = Mapping.for_frame(frame).to_global(x, y)
         await self._reach(gx, gy)
+
+    async def _into_field(self, cmd: Command, frame: Frame | None, name: str) -> ExecResult:
+        """Typing with no cursor anywhere, when it is plain which field is meant."""
+        element = {"role": "AXTextField", "title": name, "x": 0, "y": 0, "w": 1, "h": 1}
+        into = Command("el_type", {"el": 0, "element": element, "table": None, "text": cmd.args["text"]}, f'type in "{name}" "{cmd.args["text"]}"', cmd.index, source=cmd.as_written)
+        res = await self.execute(into, frame)
+        res.command = cmd
+        if res.error is None:
+            res.note = f'No field had the cursor, so it went into "{name[:40]}".'
+        return res
 
     async def _press_seen(self, cmd: Command, name: str, why: str, res: ExecResult) -> ExecResult:
         """No list of the app names this, but it may be there to read: then it is clicked where it stands."""

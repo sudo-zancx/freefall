@@ -129,8 +129,6 @@ class LiveSession:
 
             now = time.monotonic()
             out = [apps_here()] + [f'Earlier the user asked: "{a[:300]}" and you ended with: "{b[:500]}"' for t, a, b in self.talk[-4:] if now - t < 1200]
-            if made := getattr(self.brain, "made", None):
-                out.append("What you wrote for them so far, the latest last: " + "; ".join(f'in {w}: "{t}"' for w, t in list(made.items())[-5:]))
         if self.call and not self._told_call:
             out.append(CALL_HINT)
         self._opened, self._told_call = True, self.call

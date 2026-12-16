@@ -61,7 +61,7 @@ def read_moment(said: str, typed: bool = False, over: bool = False) -> Moment:
     harmless answer: nothing is ever done on a guess. `over`: they have been
     silent so long that nothing more is coming; then a thought that broke off
     is something to ask about, not to act on."""
-    k = dict(re.findall(r"(\w+)\s*=\s*(yes|no)", said.lower()))
+    k = dict(re.findall(r"(\w+)\W{0,3}[=:]\W{0,3}(yes|no)", said.lower()))
     if typed:  # written to Freefall and sent
         k.update(complete="yes", me="yes")
     if not k or k.get("me") == "no":
@@ -132,7 +132,11 @@ class Conversation:
     async def judge(self, quiet: float = 0.0, task: str = "", typed: bool = False) -> Moment:
         """What the moment calls for."""
         view = self._view(quiet, task)
-        said = await self._one(JUDGE, view, 24) or await self._one(JUDGE, view, 24)  # no answer in time is no judgment
+        view += "\n\nYour judgment of the newest words, nothing else. Form: complete=yes|no me=yes|no order=yes|no screen=yes|no"
+        said = await self._one(JUDGE, view, 24)
+        if not re.search(r"order\W{0,3}[=:]", said.lower()):  # no answer in time, or it began to chat: that is no judgment
+            said = await self._one(JUDGE, view + "\ncomplete=", 24)
+            said = said if "complete" in said.lower() else "complete=" + said
         return read_moment(said, typed, over=quiet >= LONG)
 
     async def my_turn(self, quiet: float = 0.0) -> bool:

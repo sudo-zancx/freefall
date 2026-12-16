@@ -42,6 +42,6 @@ def test_a_search_without_matches_does_not_hold_him_up_for_long():
 def test_a_number_the_page_does_not_have_is_noticed():
     table = listing("Eiffel Tower")
     table.page = "The climb is over 300 steps, making the entire ascent a 600-step climb."
-    brain = SimpleNamespace(cfg=SimpleNamespace(text_turns=True), _shown=None, table=table, said=[], _answers=["It opened in 1889."], task="how many steps")
+    brain = SimpleNamespace(cfg=SimpleNamespace(text_turns=True), _shown=None, table=table, said=[], _reports=[], _answers=["It opened in 1889."], task="how many steps")
     assert Brain._unseen_numbers(brain, "It has 674 steps.") == ["674"]
     assert Brain._unseen_numbers(brain, "About 600 steps; it opened in 1889.") == []

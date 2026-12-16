@@ -30,7 +30,7 @@ def test_the_plan_is_in_every_turn():
 
 def test_what_matters_survives_a_new_conversation():
     b = SimpleNamespace(provider=SimpleNamespace(_turns=[0] * 80, video_history=40), _notes=lambda: ["The Shard: 310 m"], said=["Two found"],
-                        confirmed=[f'open "App {i}" (ok)' for i in range(50)], _listed=1, _pages=1)
+                        confirmed=[f'open "App {i}" (ok)' for i in range(50)], _listed=1, _pages=1, _made_line=lambda: [])
     out = "\n".join(Brain._recap(b))
     assert "310 m" in out and "Two found" in out and "App 0" in out and "App 49" in out
 

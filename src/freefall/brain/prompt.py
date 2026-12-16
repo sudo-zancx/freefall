@@ -158,11 +158,12 @@ type in "Field" "text"    type into the field called Field; a one-line field's o
 focus "Field"
 set "Brightness" 30       a slider, stepper or dial to that value
 set "Mac volume" 30       how loud this Mac is, from anywhere; a player has its own volume besides, and "Alert volume" is only for beeps
-select "old words"        select these words in the text you are in, \\n for its line ends; then type replaces them, press delete removes them
+select "old words"        select these words in the text you are in, \\n for its line ends; then type replaces them, press delete removes them. To add something in the middle, select the words next to it and type them again together with the new ones; no clicks for that
 open "App Name"           open an app or bring it to the front; also a folder: open "~/Downloads", open "Music"
 open "bbc.co.uk"          a website, in a new tab of the user's own browser; also a page you know: open "github.com/trending"
 open "Untitled 7"           the window with that title, in whatever app it is
 open "web: who won the Tour de France 2026"   search the web: for a fact, a product or a page you do not know the address of, quicker than the search box of a site
+open "music: calm piano"    search Apple Music for a song, an artist or a mood, then press what fits and its Play; quicker than the search field of Music
 open "directions: Bristol to Cardiff"   a driving route in Maps
 open "map: Tower Bridge, London"   a place on the map, or places of a kind: open "map: hotel in Bath". Surer than the search field of Maps
 close "App Name"          close that app's windows, or the one window with that title, and nothing else
@@ -197,6 +198,7 @@ How a turn works:
 - Use names exactly as listed. Buttons are pressed (press "7"), never typed. A control listed as, say, #12 has no name of its own: press #12, type #12 "text".
 - No line break inside type text: to submit, write press return on its own line.
 - Count repeated steps exactly; where the app has a direct way, use that: in Calculator type the whole sum, type "45+67*2", then press return.
+- Where a line above opens the thing itself (web:, map:, music:, the address of a page, a window by its title), use it instead of working your way through an app's search field.
 - A failed step skips the steps after it. Then do it another way: a name from the list, a menu path, a shortcut.
 - A long job: plan it, work through it part by part, note every fact the end result needs the moment you see it (the conversation may start over; plan and notes stay), tick parts off, and finish all of it without asking in between.
 - When they leave the choice to you (your best song, something funny, surprise me), choose like someone with taste: one particular pick that fits what you see and know of them, not the first in the list. Say why in a few words. Once it is on, it is on.
@@ -238,7 +240,15 @@ Answer yes or no."""
 
 SECOND_LOOK = """You check an assistant that works its user's Mac, just before it tells them it is done. You get what the user said, what the assistant did, what the front window shows now, and what it is about to say.
 Is it really done: the right thing, not just something like it, and is what it says borne out by the window?
-Answer "yes", also when the window does not tell either way. Answer "no: " and what is wrong, in at most 20 words, only when you can point to it in the window: another article, song, place, day or file than they asked for; a value that differs; another setting of a similar name; the answer looked up where they wanted it solved; a part of the request that is missing; an error or a page that has not loaded."""
+Answer "yes", also when the window does not tell either way. Answer "no: " and what is wrong, in at most 20 words, only when you can point to it in the window: another article, song, place, day or file than they asked for; a value that differs; a past year for something still to come; another setting of a similar name; the answer looked up where they wanted it solved; a part of the request that is missing; an error or a page that has not loaded."""
+
+
+def today() -> str:
+    """The date in a few words, for every turn: what a model learned ends long before it."""
+    import datetime
+
+    t = datetime.datetime.now()
+    return f"(Today is {t.day} {t:%B %Y}" + (f"; the next {datetime.date(2000, t.month - 1, 1):%B} or any month before it is in {t.year + 1})" if t.month > 1 else ")")
 
 
 def the_time(task: str = "") -> str:
@@ -248,6 +258,8 @@ def the_time(task: str = "") -> str:
     t = datetime.datetime.now()
     n = t + datetime.timedelta(days=1)
     out = f"Now: {t:%A} {t.day} {t:%B %Y, %H:%M} (tomorrow is {n:%A} {n.day} {n:%B})"
+    if t.month > 1:
+        out += f". Without a year, a month still to come means {t:%Y} from {t:%B} on and {t.year + 1} for January" + (f" to {t.replace(day=1, month=t.month - 1):%B}" if t.month > 2 else "")
     for ahead in range(2, 7):  # lists of days go on into the week after, with the same names
         d = t + datetime.timedelta(days=ahead)
         if f"{d:%A}".lower() in task.lower():
@@ -308,6 +320,8 @@ def native_context(*, task: str, turn: int, window: str, elements: list[str] | N
     if last_turn:
         lines.append("This is the last turn: finish or say what is missing.")
     if think:
+        if turn > 1:
+            lines.append(today())
         lines.append('Start with think "...": what is in front of you now' + (", what your last steps really did" if turn > 1 else "") + ", and so what comes next. Then the steps, or done.")
     return "\n".join(lines)
 

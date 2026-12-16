@@ -29,8 +29,8 @@ what the moment calls for (`brain/talk.py`, `companion.py`):
 - **do**: they asked for something. It works, once they have stopped speaking.
 
 The mind may disagree: it wants to act in a conversation, or only answers an order. Then it is asked once to read
-the words again, and that decides. On 167 invented moments, 54 of 57 orders were understood and 2 of 103 others
-would have started something. This varies a little from run to run. The question takes about 0.6 s.
+the words again, and that decides. On 167 invented moments, all but one or two of 57 orders were understood and 1 to 4 of 103
+others would have started something, over several runs. The question takes about 0.6 s.
 
 "Stop" works at once and needs no model. While you speak, whatever is being read ahead is dropped, so your words
 do not queue behind a long page.
@@ -98,6 +98,9 @@ are examples and not reliability figures. Results were read back from the app or
 
 | Job | Time |
 |---|---|
+| Three current iPads compared with price, screen and weight, with a pick | 29 s |
+| A weekend in Bath: hotel, two sights with opening times, lunch | 27 s |
+| Two Rome hotels, weather, opening times, and a dinner place added halfway | 57 s |
 | Skip a song, pause, say what is playing | 2 to 4 s |
 | A sum, the newest download, two windows side by side | 3 to 4 s |
 | Three buildings looked up on Wikipedia, comparison written in TextEdit | 43 s |
@@ -110,7 +113,8 @@ A picture of 768 px adds about 0.25 s to a turn, one of 1280 px about 0.4 to 1.4
 
 ## Known limits
 
-- Music it has to search for can take 10 to 25 s. From a playlist on screen it takes 4 to 9 s.
+- Music it had to search for took 17 to 80 s through the search field of Music. It can now open the search directly
+  (`open "music: calm piano"`); that has not been timed in a whole job yet. From a playlist on screen it takes 4 to 9 s.
 - Chess puzzles: it moves the pieces but rarely finds the winning move.
 - It can still misjudge: odd times in a plan, the price of a similar model, the wrong site named as the
   source. Check what matters.

@@ -110,3 +110,120 @@ def test_no_answer_in_time_is_no_judgment():
     talk = Conversation(ask)
     talk.heard("Find me that recipe.")
     assert asyncio.run(talk.judge(1.0)).kind == DO
+
+
+def test_a_plan_numbered_in_one_line_is_several_steps():
+    from freefall.commands import Command
+
+    m = SimpleNamespace(plan=[], feedback=[])
+    Brain._plan_cmd(m, Command("plan", {"text": "1. Find two hotels. 2. Find the weather in March. 3. Write it up."}, "", 0))
+    assert [x for x, _ in m.plan] == ["Find two hotels.", "Find the weather in March.", "Write it up."]
+
+
+def test_a_month_without_a_year_is_the_next_one():
+    import datetime
+
+    from freefall.brain.prompt import the_time
+
+    now = datetime.datetime.now()
+    assert now.month == 1 or f"{now.year + 1} for January" in the_time()
+
+
+def test_a_judgment_that_turns_into_chatter_is_asked_for_again():
+    from freefall.brain.talk import DO, Conversation
+
+    said = iter(["I'll search for octopus documentaries for you.", "yes me=yes order=yes screen=no"])
+
+    async def ask(messages, timeout, room):
+        return next(said)
+
+    talk = Conversation(ask)
+    talk.heard("Search for octopus documentaries.")
+    assert asyncio.run(talk.judge(1.0)).kind == DO
+
+
+def test_a_music_search_opens_as_one(monkeypatch):
+    import subprocess
+
+    ran = []
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_k: ran.append(argv) or SimpleNamespace(returncode=0, stderr=""))
+    assert ex.open_locally("music: calm piano & rain") is None
+    assert ran == [["/usr/bin/open", "music://music.apple.com/search?term=calm%20piano%20%26%20rain"]]
+
+
+class Window:
+    """An app with nothing holding the cursor, and one field that takes `type in`."""
+
+    _pid, _table = None, None
+
+    def __init__(self, fields=("Search",)):
+        self.fields, self.typed = fields, []
+
+    def takes_typing(self):
+        return False
+
+    def in_list(self):
+        return False
+
+
+def typing(window, pressed, text="teardrop"):
+    """What `type TEXT` does right after `pressed` was pressed: the letters it posted."""
+    import time
+
+    from freefall.clock import SessionClock
+    from freefall.commands import Command
+
+    posted = []
+    e = ex.Executor(SimpleNamespace(post=posted.append), SessionClock(), live=True)
+    e.local_elements, e.system_prompt, e._pressed = window, None, (pressed, time.monotonic())
+    real = e.execute
+
+    async def execute(cmd, frame):
+        if cmd.verb != "el_type":
+            return await real(cmd, frame)
+        name = cmd.args["element"]["title"]
+        if name in window.fields:
+            window.typed.append((name, cmd.args["text"]))
+        return ex.ExecResult(cmd, error=None if name in window.fields else "no such control")
+
+    e.execute = execute
+    res = asyncio.run(execute(Command("type", {"text": text}, f'type "{text}"', 0), None))
+    return res, "".join(ev.text or "" for ev in posted if getattr(ev, "text", None))
+
+
+def test_typing_after_pressing_search_goes_into_the_search_field():
+    w = Window()
+    res, letters = typing(w, "Search")
+    assert res.error is None and w.typed == [("Search", "teardrop")] and not letters
+
+
+def test_typing_on_a_fresh_sticky_note_reaches_the_note_whole():
+    w = Window()
+    res, letters = typing(w, "Sticky Note", "Film day")
+    assert res.error is None and not w.typed and letters == "Film day"
+
+
+def test_select_takes_straight_quotes_for_the_curly_ones_an_editor_made(monkeypatch):
+    from freefall.act import ax_table
+
+    AS = pytest.importorskip("ApplicationServices")
+    whole = "Thank you.\nI’ll bring cake on Sunday."
+    got = {}
+    doc = object()
+    attrs = {"AXFocusedUIElement": doc, "AXRole": "AXTextArea", "AXValue": whole}
+
+    def attr(_as, _e, name):
+        if name == "AXSelectedText":
+            at, n = got["range"]
+            return whole[at:at + n]
+        return attrs.get(name)
+
+    monkeypatch.setattr(ax_table, "_attr", attr)
+    monkeypatch.setattr(AS, "AXUIElementCreateApplication", lambda _pid: object())
+    monkeypatch.setattr(AS, "AXUIElementSetMessagingTimeout", lambda *_a: 0)
+    monkeypatch.setattr(AS, "AXValueCreate", lambda _kind, r: r)
+    monkeypatch.setattr(AS, "AXUIElementSetAttributeValue", lambda _e, _n, r: got.update(range=r))
+    me = SimpleNamespace(_pid=1, _table=None)
+    assert ax_table.LocalElements.select(me, "I'll bring cake") == (None, "")
+    assert got["range"] == (11, 15)

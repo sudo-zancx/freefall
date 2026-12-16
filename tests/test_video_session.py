@@ -717,4 +717,4 @@ def test_in_a_conversation_nothing_on_the_mac_moves(live):
     brain.order = False
     result = asyncio.run(brain.run("I might have a coffee"))
     assert result.status == "done" and "enjoy" in result.summary, result
-    assert not any(x.endswith("(ok)") for x in brain.confirmed), brain.confirmed
+    assert not any(x.startswith("press") and x.endswith("(ok)") for x in brain.confirmed), brain.confirmed

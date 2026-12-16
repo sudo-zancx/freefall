@@ -26,7 +26,7 @@ def mate(monkeypatch):
     async def ask(messages, timeout=4.0, max_tokens=8, effort=""):
         system, user = messages[0]["content"], messages[1]["content"]
         if system == talk.JUDGE:
-            newest = user.split("\nUser: ")[-1].removeprefix("User: ").split("\n(silent")[0]
+            newest = user.split("\nUser: ")[-1].removeprefix("User: ").split("\n\nYour judgment")[0].split("\n(silent")[0]
             return st.judge.get(newest, CHAT_)
         if system == talk.WHO:
             return st.who

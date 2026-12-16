@@ -703,6 +703,20 @@ class LocalElements:
         except Exception:
             return False
 
+    def text_worked_in(self) -> str:
+        """The text of the document with the cursor in it; "" when some of it is selected, which typing replaces."""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.2)
+            e = _attr(AS, app, "AXFocusedUIElement")
+            if e is None or _attr(AS, e, "AXRole") != "AXTextArea" or _attr(AS, e, "AXSelectedText"):
+                return ""
+            return str(_attr(AS, e, "AXValue") or "")[:2000]
+        except Exception:
+            return ""
+
     def in_list(self) -> bool:
         """The keyboard is in a list: letters there jump from row to row."""
         try:
@@ -873,7 +887,7 @@ class LocalElements:
         AS.AXUIElementSetMessagingTimeout(app, 0.4)
         has = _attr(AS, app, "AXFocusedUIElement")
         texts = [has] if has is not None and _attr(AS, has, "AXRole") in FIELDS else []
-        if self._table is not None:
+        if self._table is not None and getattr(self, "_table_pid", None) in (None, self._pid):
             texts += [r for n, r in getattr(self._table, "refs", {}).items()
                       if (self._table.get(n) or {}).get("role") in FIELDS and r not in texts]
         for e in texts:
@@ -882,8 +896,12 @@ class LocalElements:
                 continue
             at = whole.find(words)
             at = at if at >= 0 else whole.casefold().find(words.casefold())
-            if at < 0:
-                continue
+            if at < 0:  # editors turn quotes and dashes into nicer ones; one letter for one, so places stay
+                same = str.maketrans("\u2018\u2019\u201c\u201d\u2013\u2014\u00a0", "''\"\"-- ")
+                at = whole.translate(same).casefold().find(words.translate(same).casefold())
+                if at < 0:
+                    continue
+                words = whole[at:at + len(words)]
             units = lambda t: len(t.encode("utf-16-le")) // 2  # noqa: E731
             if e != has:
                 AS.AXUIElementSetAttributeValue(e, "AXFocused", True)
