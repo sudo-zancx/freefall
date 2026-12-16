@@ -10,6 +10,7 @@ public final class VoiceCall {
     public var onHeard: ((String) -> Void)?  // what is being said, as it is said
     /// A finished thought. After a unit separator each: what else a short one may have been.
     public var onSaid: ((String) -> Void)?
+    public var onVoice: ((Bool) -> Void)?  // somebody starts to speak, and pauses
     public var onLevel: ((Double) -> Void)?
     public var onEnd: ((String?) -> Void)?  // nil, or why it could not go on
 
@@ -171,12 +172,14 @@ public final class VoiceCall {
         recent.forEach { said.feed.yield(AnalyzerInput(buffer: $0)) }
         recent = []
         now = said
+        onVoice?(true)
         onHeard?("")  // someone has started to speak
     }
 
     private func finish(_ said: Thought) {
         said.end()
         now = nil
+        onVoice?(false)
         let before = spoken
         spoken = Task { [weak self] in
             await before?.value

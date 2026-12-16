@@ -43,6 +43,7 @@ class Overlay:
         self.on_task = on_task  # with it, a shortcut opens a text field in the panel
         self.on_gone = on_gone
         self.on_hearing: Callable[[str], None] | None = None
+        self.on_voice: Callable[[bool], None] | None = None  # somebody starts to speak, and pauses
         self.on_said, self.on_call = on_said, on_call  # a call: each finished thought, and its start and end
         self._proc: subprocess.Popen | None = None
         self._ids = itertools.count(1)
@@ -84,6 +85,8 @@ class Overlay:
                     self.on_hearing(str(json.loads(line[8:])[0]))
                 except (ValueError, IndexError):
                     pass
+            elif word == "voice" and self.on_voice:
+                self.on_voice(rest == ["on"])
             elif word == "call" and self.on_call:
                 self.on_call(rest == ["on"])
             elif word == "answer" and len(rest) == 2:

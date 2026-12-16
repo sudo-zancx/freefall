@@ -814,26 +814,12 @@ async def _reflex_step(line: str, brain, gate, executor, ring, task: str) -> str
     return (await executor.execute(cmd, frame)).error
 
 
-from .overlay import Said  # noqa: E402  words from a call: while a task runs they go to it
-
-
-_HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
-
-
-def after_stop(text: str) -> str | None:
-    """Saying stop, anywhere in a sentence, is as good as the Stop button.
-    None when nobody said it, else the words that came after the last one.
-    "Stop the music" is a task, not a stop."""
-    said = list(_HALT.finditer(text.replace("\u2019", "'")))
-    if not said:
-        return None
-    rest = text[said[-1].end():].strip(" .!,?-")
-    return rest if len(rest.split()) > 2 else ""
 
 
 async def _companion(args, cfg: Config) -> int:
     from .brain.prompt import NATIVE_PROMPT
-    from .overlay import Overlay
+    from .companion import Companion
+    from .overlay import Overlay, Said
     from .providers import get_provider
     from .safety.guard import SafetyGuard
     from .session import LiveSession
@@ -842,16 +828,19 @@ async def _companion(args, cfg: Config) -> int:
     asked: asyncio.Queue = asyncio.Queue()
     put = lambda item: loop.call_soon_threadsafe(asked.put_nowait, item)  # noqa: E731
     live: LiveSession | None = None
-    ready = False
+    ready = on_call = False
+    # What people say to a companion is theirs: kept only when they ask for it.
+    log = bool(getattr(args, "log", False) or getattr(args, "runs_dir", None))
 
-    def hearing(text: str) -> None:  # words as they are spoken: a stop does not wait for the end of the sentence
+    def heard(text: str) -> None:
         if live is not None and live.brain is not None:
             live.brain.quiet_until = time.monotonic() + 1.0
-        if after_stop(text) is not None and overlay.on_stop:
+        if mate.hears(text) and overlay.on_stop:
             overlay.on_stop()
 
     overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)), on_call=lambda on: put(bool(on)))
-    overlay.on_hearing = hearing
+    overlay.on_voice = lambda on: loop.call_soon_threadsafe(mate.ears.voice, on)
+    overlay.on_hearing = lambda text: loop.call_soon_threadsafe(heard, text)
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
         return 2
@@ -872,19 +861,41 @@ async def _companion(args, cfg: Config) -> int:
             live.fresh()
         return ms
 
-    async def here() -> LiveSession | None:
+    async def here(quietly: bool = False) -> LiveSession | None:
         """The session, opened when first needed."""
         nonlocal live
         if live is None:
-            s = LiveSession(cfg, overlay, provider)
-            if why := await s.open():
-                s.close()
+            from .capture.displays import pick_display
+
+            if quietly:
+                try:
+                    pick_display(cfg.display)
+                except Exception:
+                    return None
+            s = LiveSession(cfg, overlay, provider, log=log)
+            try:
+                why = await s.open()
+            except Exception as exc:  # the screen is asleep or locked, say: talking still works
+                why = str(exc)[:200] or type(exc).__name__
+            if why:
+                try:
+                    s.close()
+                except Exception:
+                    pass  # it was only half open
                 print(f"cannot work: {why}")
-                overlay.error(why)
+                overlay.error("I can't see the screen")
+                overlay.say(why[:1].upper() + why[1:])
                 return None
             live = s
+            s.call = on_call
         return live
 
+    async def fit(s: LiveSession) -> None:
+        if not ready or s.long():
+            s.watch(False)
+            await fresh()
+
+    mate = Companion(provider.ask, here, fit, overlay.say)
     ms = await fresh()
     if ms:
         await SafetyGuard(provider.ask).ready()
@@ -896,7 +907,8 @@ async def _companion(args, cfg: Config) -> int:
                 item = await asyncio.wait_for(asked.get(), 60)
             except asyncio.TimeoutError:
                 idle = time.monotonic() - last
-                if live is not None and live.call:
+                if mate.working or on_call and live is not None:
+                    last = time.monotonic()
                     continue
                 if live is not None and idle > 300:  # nobody is here: stop looking at the screen
                     live.close()
@@ -911,62 +923,19 @@ async def _companion(args, cfg: Config) -> int:
             if item is None:
                 return 0
             if isinstance(item, bool):
-                if item and (s := await here()):
+                on_call = item
+                if item and (s := await here(quietly=True)):  # no screen yet: there is talking to do
                     s.call = True
-                    s.watch(True)
-                elif live is not None:
+                    if not mate.working:
+                        s.watch(True)
+                elif not item and live is not None:
                     live.call = False
                 continue
-            if isinstance(item, Said) and (rest := after_stop(item)) is not None:
-                if not rest:
-                    continue  # nothing is running
-                item = Said(rest)
-            if (s := await here()) is None:
-                continue
-            if not ready or s.long():
-                s.watch(False)
-                await fresh()
-            words = item.full() if isinstance(item, Said) else str(item)
-            job = asyncio.create_task(s.run(words))
-            while not job.done():
-                more = asyncio.create_task(asked.get())
-                await asyncio.wait({job, more}, return_when=asyncio.FIRST_COMPLETED)
-                if not more.done():
-                    more.cancel()
-                    break
-                word = more.result()
-                if isinstance(word, bool):
-                    s.call = word
-                    continue
-                if isinstance(word, Said):
-                    print(f"heard: {word.full()}")
-                    if (rest := after_stop(word)) is not None:
-                        s.stop()
-                        if rest:  # "stop, open Notes instead"
-                            await asyncio.wait({job})
-                            asked.put_nowait(Said(rest))
-                        continue
-                    if not job.done():
-                        s.brain.hear(word.full())
-                        continue
-                s.stop()  # a new task replaces the running one
-                await asyncio.wait({job})
-                asked.put_nowait(word)
-            if job.exception() is not None:
-                print(f"task failed: {type(job.exception()).__name__}: {job.exception()}")
-                overlay.error("Something went wrong")
-                await fresh()
-            elif s.unheard:  # before anything said later
-                later = [Said(s.unheard)]
-                while not asked.empty():
-                    later.append(asked.get_nowait())
-                for x in later:
-                    asked.put_nowait(x)
-                s.unheard = ""
-                continue
-            s.watch(True)
-            last = time.monotonic()
+            if log and isinstance(item, Said):
+                print(f"heard: {item.full()}")
+            mate.says(item)
     finally:
+        mate.close()
         if live is not None:
             live.close()
         overlay.close()
@@ -1136,6 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--decider")
     c.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
     c.add_argument("--max-turns", type=int)
+    c.add_argument("--log", action="store_true", help="keep what is said, read and done in runs/ and in the terminal (off: it is not kept)")
     c.set_defaults(func=cmd_companion, voice=False, voice_file=None, stt=None, no_tap=False, quiet=True, fps=None,
                    runs_dir=None, no_confirm=False, dry_run=False, text=None)
 

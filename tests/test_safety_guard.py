@@ -75,7 +75,7 @@ def test_he_may_say_no_to_a_website_but_not_yes():
 
 
 def test_stop_anywhere_in_what_was_said_stops():
-    from freefall.cli import after_stop
+    from freefall.companion import after_stop
 
     for said in ("stop", "Stop it. Stop, stop, stop.", "Oh, no, no, no, stop, stop, stop. Okay?", "no no stop", "Cancel that!"):
         assert after_stop(said) == "", said

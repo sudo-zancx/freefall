@@ -19,6 +19,23 @@ freefall companion --yes-live
 
 Control-Shift-Space opens the panel. The microphone button starts a call. Esc twice stops everything.
 
+## Talking and working
+
+After each pause the model judges what the moment calls for (`brain/talk.py`, `companion.py`):
+
+- **wait**: the sentence broke off, or it was said to somebody else. Nothing happens.
+- **talk**: they want conversation. It answers in a sentence or two and touches nothing. While they are still
+  telling something it holds the answer back for a few seconds of silence, and new words replace it.
+- **look**: the same about what is in front of them, with a picture of the window.
+- **do**: they asked for something, or said yes to an offer. Only this reaches the part that can act, and not
+  before they have stopped speaking.
+
+An unclear answer counts as wait. During a job, talk goes on beside the work and only an order reaches it.
+"Stop" works at once and needs no model.
+
+On 131 invented moments 126 were judged right and 2 of the others would have started something unasked
+(about 0.6 s each). Remarks that name other people are sometimes taken for talk to them, or the reverse.
+
 ## How a turn works
 
 1. **See.** A stream delivers the front window as it changes. Every turn that has something new to see
@@ -51,7 +68,7 @@ Some things are refused whatever it answers: spending money, typing passwords, t
 answering "are you human" checks, writing over a file or saving a new one that was not asked for.
 Input stops while macOS asks for a permission or a password.
 
-The terminal log and the files in `runs/` hold what was on screen. Do not let it read secrets.
+What is said, read and done in the companion is not kept. With `--log` it goes to the terminal and to `runs/`.
 
 ## Measured, 16 December 2026
 

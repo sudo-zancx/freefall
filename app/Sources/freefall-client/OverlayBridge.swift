@@ -16,7 +16,7 @@ import SwiftUI
 /// With --hotkey, Control-Option-Space, Control-Shift-Space (keyboards whose
 /// Alt is not Option) or the menu bar icon opens a text field and what the user
 /// enters comes out as `task ["text"]`. The microphone button starts a call:
-/// `call on|off`, and what is said as `said ["text"]` (FREEFALL_CALL_FILE: from an audio file, for tests). Leaves shortly after stdin closes. Posts no input.
+/// `call on|off`, `voice on|off` as somebody speaks and pauses, and what is said as `said ["text"]` (FREEFALL_CALL_FILE: from an audio file, for tests). Leaves shortly after stdin closes. Posts no input.
 enum OverlayBridge {
     static var keep: OverlayController?
     static var hotkeys: [Hotkey] = []
@@ -37,6 +37,7 @@ enum OverlayBridge {
         let v = VoiceCall()
         v.onHeard = { m.transcript($0); emit("hearing", $0) }
         v.onSaid = { emit("said", $0) }
+        v.onVoice = { FileHandle.standardOutput.write(Data("voice \($0 ? "on" : "off")\n".utf8)) }
         v.onLevel = { m.setMicLevel($0) }
         v.onEnd = { why in
             FileHandle.standardOutput.write(Data("call off\n".utf8))
