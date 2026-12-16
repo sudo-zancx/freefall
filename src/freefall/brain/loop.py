@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import Counter
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -253,6 +254,8 @@ class Brain:
         self._reading = False  # `attend` is having the server read the screen
         self._look = True  # this turn came with a picture
         self._wants_look = False  # it asked for one and did nothing else
+        self._pictured = b""  # what the last picture the model got looked like
+        self.plan: list[list] = []  # [step, done?] of a long job, the model's own
         self._hard = 0  # turns in a row in which something did not work
         self.closed: list[str] = []  # titles of what was closed in this task
         self.guard = None  # safety.guard.SafetyGuard: told what is in front
@@ -260,6 +263,7 @@ class Brain:
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._held_done: str | None = None
+        self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
         self._last_word = False  # told to answer with what it has
@@ -323,6 +327,8 @@ class Brain:
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
+        self._blind_dones = 0
+        self.plan = []
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before, self._marked = {}, [], set()
         self._number_hold = False
@@ -521,6 +527,8 @@ class Brain:
             return
         if cmd.verb == "note":
             self.tasks.note(cmd.args["text"])
+        elif cmd.verb in ("plan", "tick"):
+            self._plan_cmd(cmd)
         elif cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
@@ -544,14 +552,19 @@ class Brain:
         elif cmd.verb == "done":
             again = self._held_done is not None and self._held_done == cmd.args["text"]
             self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
-            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not again:
+            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and self._blind_dones < 3:
+                self._blind_dones += 1  # each reply acts again and claims again: after three looks it stands
                 # The model has not seen what its last actions did. Take the
                 # claim as a plan, not a fact: one more look decides.
                 self.print("  done held: written before the result of this turn's actions was seen")
                 self.feedback.append(
-                    "You wrote done in the same reply as an action, before seeing its result. Look at the view now: "
-                    "if every step of the task took effect, write done; otherwise do what is missing."
+                    "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
+                    "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
+            elif (left := [x for x, ok in self.plan if not ok]) and not again:
+                self.print(f"  done held: {len(left)} step(s) of the plan open")
+                self.feedback.append("You wrote done, but your plan still has open: " + "; ".join(left[:6])
+                                     + ". Do them, or tick what is done already; if one cannot be done, say so in done.")
             elif (wrong := self._unseen_numbers(cmd.args["text"])) and not self._number_hold and not again:
                 self._number_hold = True  # ask once: the figure may come from an earlier window
                 self.print(f"  done held: {', '.join(wrong)} is not on screen")
@@ -597,7 +610,7 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
-        self.confirmed.append(f"{cmd.as_written} ({status})")
+        self.confirmed.append(f"{self._in_words(cmd)} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
@@ -805,7 +818,35 @@ class Brain:
 
     def _notes(self) -> list[str]:
         a = self.tasks.active()
-        return self.tasks.notes(a.id if a else None)
+        return self.tasks.notes(a.id if a else None, limit=40)
+
+    def _in_words(self, cmd: Command) -> str:
+        """The step as it is told back: a number from a past list says nothing,
+        `press "Pause" of "Contact"` does."""
+        el = cmd.args.get("element") or {}
+        name = element_name(el)
+        if cmd.verb != "el_press" or not name or not cmd.args.get("el"):
+            return cmd.as_written
+        t = self.table
+        own = t is not None and t.get(cmd.args["el"]) is el and el.get("role") != "AXRow"
+        row = t.whose(cmd.args["el"]) if own and len(t.find(name, "el_press")) > 1 else ""
+        return f"press {quote(name[:60])}" + (f" of {quote(row)}" if row else "")
+
+    def _plan_cmd(self, cmd: Command) -> None:
+        text = cmd.args["text"].strip()
+        if cmd.verb == "plan":
+            done = {x for x, ok in self.plan if ok}
+            steps = [re.sub(r"^\s*(\d+[.):]|[-*])\s*", "", x).strip() for x in re.split(r"[;\n]|\\n", text)]
+            self.plan = [[x[:140], x[:140] in done] for x in steps if x][:20]
+            return
+        hit = [p for i, p in enumerate(self.plan, 1) if text.strip("#. ") == str(i) or text.casefold() == p[0].casefold()]
+        for p in hit:
+            p[1] = True
+        if not hit:
+            self.feedback.append(f"tick {text}: your plan has no such step")
+
+    def _plan_line(self) -> str:
+        return "; ".join(f"{i} {'[done]' if ok else '[open]'} {x}" for i, (x, ok) in enumerate(self.plan, 1))
 
     def _before_that(self) -> str:
         """The last request, for what "both" and "that one" mean."""
@@ -833,8 +874,8 @@ class Brain:
         if turns is None or not most or len(turns) < most:
             return None
         self._listed, self._pages = None, ([], 0)
-        done = [step.removesuffix(" (ok)") for step in self.confirmed[-25:]]
-        return self._notes()[-30:] + ["steps so far: " + "; ".join(done)]
+        told = [f"you told the user: {x[:200]}" for x in self.said[-6:]]
+        return self._notes() + told + ["steps so far: " + tally(self.confirmed, most=60)]
 
     def _page_part(self, table) -> str:
         """The web page as a document: whole when it is new, then only what
@@ -885,29 +926,30 @@ class Brain:
         return lines
 
     def _control_lines(self, table, look: bool) -> list[str] | None:
-        """The element list for this turn. On a turn without a picture the
-        model still has the last list in its conversation, so when the same
-        controls are there only what changed is sent."""
+        """The element list for this turn. The model still has the last one in
+        its conversation, so in the same window only what changed is sent: the
+        list costs a local server far more to read than the picture does."""
         if not table:
             self._listed = None
             return None
         lines, before = (table.named_lines if self.cfg.text_turns else table.lines)(self.space), self._listed
         self._listed = lines
-        controls = sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and not el.get("page"))
-        if look or before is None or len(before) < controls:
+        if before is None:
             return lines
-        kept = [i for i in range(controls) if lines[i] == before[i]]
-        if len(kept) < controls * 0.7:
+        had, has = Counter(before), Counter(lines)
+        new, gone = list((has - had).elements()), list((had - has).elements())
+        if len(new) + len(gone) > 0.6 * len(lines):
             return lines
-        changed = [line for i, line in enumerate(lines[:controls]) if line != before[i]]
-        # Plain texts are always sent: they are where results show.
-        return changed + lines[controls:] + ["(every other control is as last listed)"]
+        order = {line: i for i, line in reversed(list(enumerate(lines)))}
+        out = sorted(new, key=order.__getitem__)
+        if gone:
+            out.append("(gone or changed: " + "; ".join(x[:60] for x in gone[:12]) + (f"; and {len(gone) - 12} more" if len(gone) > 12 else "") + ")")
+        return out + ["(everything else is as last listed)"]
 
     def _skip_pixels(self, frame: Frame, table) -> bool:
-        """True when this turn can go without a picture: a window the model has
-        already seen, whose accessibility list names enough controls to work
-        from. Reading a clip costs a local server about a second; the list
-        costs a tenth of that. Any doubt sends the picture."""
+        """True when the last picture the model got still shows this window as
+        it is. The screen is what it works from, so everything else sends one:
+        at 768 px that costs a local server about a quarter of a second."""
         if self._wants_look:
             self._seen_view = (frame.meta.get("focus_pid"), frame.width, frame.height)
             return False
@@ -915,22 +957,9 @@ class Brain:
         seen, self._seen_view = self._seen_view == view, view
         if not self.cfg.text_turns or self.extra_images or getattr(self.provider, "_turns", None) is None:
             return False
-        if not seen:
-            # A new window goes without a picture when its list is rich enough
-            # to work from: a clip costs a local server 1 to 5 s. Web pages and
-            # thin lists get the picture, and the model can ask for one.
-            if table is None:
-                return False
-            if len(table.page) > 400:
-                return True  # a web page is its text; the model can ask for the picture
-            if sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el)) < 8:
-                return False
-        if table is None or table.truncated and not table.page:
-            return False
         if len(self.provider._turns) >= 2 * getattr(self.provider, "video_history", 0):
             return False  # the conversation starts over with this turn
-        named = sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText" and element_name(el))
-        return named >= 4
+        return seen and bool(self._pictured) and not differs(self._glimpse, self._pictured)
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
@@ -953,8 +982,11 @@ class Brain:
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
+        chosen = getattr(self.table, "chosen", "")
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
+        if table is not None and chosen and not table.chosen:
+            table.chosen = chosen
         glimpse = glimpse_of(frame) if self.cfg.text_turns else b""
         if self._quiet_after:
             # No frame was seen to change in time. That can be a slow window, so compare what there is to read and see.
@@ -981,6 +1013,7 @@ class Brain:
         self._asked_look = False
         self._glimpse = glimpse
         look = not self._skip_pixels(frame, table)
+        as_seen = not look and self.cfg.text_turns  # the picture it has is still true
         read = bool(ahead_seq) and (getattr(self.ring, "last_changed_t", None) or 0) <= next((f.t for f in self.ring.latest(64) if f.seq == ahead_seq), -1)
         if read:
             look = False  # it has just been shown exactly this
@@ -1004,7 +1037,9 @@ class Brain:
                 self.feedback.append(f"This window names few controls; its menu commands work with press, surer than a click: {menus}")
         self._shown = None if look or not table else table.state_text(limit=200) + "\n" + table.page + "\n\n\n" + "\n".join(self._notes())
         native = self.cfg.text_turns and self.elements is not None and not self.cfg.guide
-        self._look = look or bool(ahead_seq) or not native
+        self._look = look or bool(ahead_seq) or not native or as_seen and not words_first
+        if look or ahead_seq:
+            self._pictured = glimpse
         if native:
             title = getattr(table, "title", "")
             context = native_context(
@@ -1013,7 +1048,7 @@ class Brain:
                 window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
                 feedback=self.feedback, hints=self.before + self.hints, held=self.executor.held.describe(), transcript=self._new_words(),
-                done=tally(self.confirmed) if turn > 2 else "",
+                done=tally(self.confirmed) if turn > 2 else "", plan=self._plan_line(),
             )
             self._told = len(self.confirmed)
             if self.guard is not None:
@@ -1089,6 +1124,7 @@ class Brain:
         timing_obj = None
 
         done_queued = False
+        kept: list[str] = []  # the lines that ran
         over: list[str] = []  # set once the reply ran past MAX_STEPS
         done_taken_back: list[str] = []
 
@@ -1125,13 +1161,14 @@ class Brain:
                 same = same + 1 if p.raw == last_raw else 1
                 last_raw = p.raw
                 combo = p.verb == "press" and bool({"cmd", "ctrl"} & set(p.args.get("keys") or ()))
-                if self.cfg.text_turns and same > (4 if combo else 12 if p.verb == "el_press" else MAX_STEPS):  # the same step over and over: nobody has looked at what it does
+                if self.cfg.text_turns and same > (4 if combo else 12 if p.verb == "el_press" else 3 if p.verb in ("glide", "scroll", "wait", "inspect", "find") else MAX_STEPS):  # the same step over and over: nobody has looked at what it does
                     if not over:
                         over.append(p.raw)
                         self.print(f"reply cut: {p.raw} again and again")
                         self.feedback.append(f"Your reply was cut after {p.raw} {same - 1} times in a row. See what it did before going on.")
                     continue
                 n_cmds += 1
+                kept.append(p.raw)
                 t = ActionTiming(
                     turn=turn,
                     index=n_cmds,
@@ -1221,12 +1258,15 @@ class Brain:
             self._wants_look = True
             self.feedback.append("You sent the very same steps twice without looking. Here is the picture: choose the next ones from what it shows.")
         self._steps_before = steps
-        view = (reply, getattr(self.table, "title", ""), tuple(self._listed or ()), hash("\n".join(self._pages[0])))
+        view = (reply, getattr(self.table, "title", ""), tuple(x for x in self._listed or () if not x.startswith(("slider ", "progressindicator ")) and not re.search(r"\d:\d\d", x)), hash("\n".join(self._pages[0])))
+        if over and (turns := getattr(self.provider, "_turns", None)) and turns[-1].get("role") == "assistant":
+            # What ran, not the hundred lines after it: a model goes on the way it sees itself write.
+            turns[-1] = {"role": "assistant", "content": "\n".join(kept)}
         self._tried[view] = self._tried.get(view, 0) + 1
         # The same words on a picture that has moved on is not repeating itself, up to a point.
         moved = differs(self._glimpse, self._tried_at.get(view, b"")) if view in self._tried_at else False
         self._tried_at[view] = self._glimpse
-        self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > (3 if 'press "' in reply else 8)) else 0
+        self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > (2 if "press " in reply else 8)) else 0
         if self.cfg.text_turns and self._repeats and not self.cfg.dry_run:
             self.feedback.append(
                 "Those are the same steps as before, on the same screen, and it looks the same again."
@@ -1308,7 +1348,7 @@ class Brain:
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
             first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
             quiet = self.cfg.settle_quiet_s
-            if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait", "pace"}:
+            if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "plan", "tick", "inspect", "wait", "pace"}:
                 self._quiet_after = True
             if first is not None and quiet > 0:
                 deadline = self.clock.now() + self.cfg.settle_most_s

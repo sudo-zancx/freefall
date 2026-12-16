@@ -151,7 +151,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                     if box:
                         texts.append({"role": "AXStaticText", "x": box[0], "y": box[1], "w": box[2], "h": box[3], "value": shown})
                     elif rect and rect[2] > 0 and rect[3] > 0 and len(shown) > 3:  # further up or down: still there to read
-                        texts.append({"role": "AXStaticText", "x": 0, "y": 0, "w": 1, "h": 1, "value": shown, "off": out_of_view(rect, view)})
+                        texts.append({"role": "AXStaticText", "x": 0, "y": 0, "w": 1, "h": 1, "value": shown, "off": out_of_view(rect, view), "at": scaled(rect, view, frame.width, frame.height)})
             if isinstance(role, str) and role in ACTIONABLE:
                 rect = _rect(AS, elem)
                 box = to_frame(rect, view, frame.width, frame.height) if rect else None
@@ -161,7 +161,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 if box and not (role == "AXButton" and _attr(AS, elem, "AXSubrole") in WINDOW_BUTTONS):
                     el = {"role": role, "x": box[0], "y": box[1], "w": box[2], "h": box[3]}
                     if off:
-                        el["off"] = out_of_view(rect, view)
+                        el["off"], el["at"] = out_of_view(rect, view), scaled(rect, view, frame.width, frame.height)
                     for key, attr in TEXT_ATTRS:
                         v = _attr(AS, elem, attr)
                         if isinstance(v, (str, int, float)) and str(v).strip():
@@ -171,6 +171,9 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                                 el[key] = whole if len(whole) <= 200 else whole[:90] + " ... " + whole[-100:]
                                 continue
                             el[key] = " ".join(str(v).split())[:200]
+                    if role == "AXRow":
+                        home = _attr(AS, elem, "AXParent")
+                        el["in_table"] = home is not None and _attr(AS, home, "AXRole") in ("AXTable", "AXList")
                     if not any(k in el for k in ("title", "label", "placeholder")):
                         if role in ROWS:
                             text = _first_text(AS, elem)
@@ -197,6 +200,13 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 queue.extend(list(children))
     except Exception:
         return None
+    places: set[tuple] = set()
+    for n, el in list(out.items()):  # some apps hand out the same control by two ways
+        key = (el.get("role"), element_name(el), el.get("at") or (el["x"], el["y"], el["w"], el["h"]))
+        if key in places and not el.get("page") and element_name(el):
+            del out[n]
+            refs.pop(n, None)
+        places.add(key)
     gone = [n for n, el in out.items() if el.get("off") and not element_name(el)]
     if gone:
         kept = [n for n in out if n not in set(gone)]
@@ -281,6 +291,12 @@ def matching(lines: list[str], words: str, most: int = 8, wide: int = 240) -> li
         cut = ("..." if at else "") + line[at:at + wide] + ("..." if at + wide < len(line) else "")
         out.append(cut if cut not in out else "")
     return [x for x in out if x]
+
+
+def scaled(r, view, width: int, height: int) -> tuple[int, int, int, int]:
+    """Where `r` would be in the frame if the frame went on: which row it is in, also out of view."""
+    fx, fy = width / max(1.0, view[2]), height / max(1.0, view[3])
+    return round((r[0] - view[0]) * fx), round((r[1] - view[1]) * fy), round(r[2] * fx), round(r[3] * fy)
 
 
 def out_of_view(r, view) -> str:

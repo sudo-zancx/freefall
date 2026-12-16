@@ -37,7 +37,7 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close", "select", "place", "find",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "plan", "tick", "glide", "pace", "close", "select", "place", "find",
 } | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -63,7 +63,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 PACES = {"fast": 0.4, "normal": 1.0, "careful": 1.5}  # how long movements take, against normal
-STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open", "select", "find"}
+STRING_VERBS = {"type", "say", "done", "note", "think", "plan", "tick", "pace", "close", "point", "open", "select", "find"}
 PLACES = ("left", "right", "top", "bottom", "full", "center")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
@@ -313,6 +313,8 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
             return None
         elements = _NothingYet()  # `type in "Search" "tea"` before any list: the field is looked up when its turn comes
     rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|searchfield|textarea|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
+    if verb != "type":
+        rest = re.sub(r'^"([^"]{1,90})"\s+(?:of|in|for)\s+(?:row\s+)?"([^"]{1,100})"\s*$', r'"\1 of \2"', rest)  # the button of that row
     if verb == "type":
         m = _NAMED_TYPE.match(rest)
         if not m:
@@ -331,6 +333,10 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     by_id = re.fullmatch(r"#(\d{1,6})", name.strip())  # `type in "#6" "tea"`
     menu = " > " in name and kind == "el_press"
     hits = [int(by_id.group(1))] if by_id else [] if menu else elements.find(name, kind)
+    if len(hits) > 1 and kind == "el_press" and (mine := getattr(elements, "in_row", lambda *a: None)(name, kind, getattr(elements, "chosen", ""))):
+        hits = [mine]  # it has just gone to that row
+    if len(hits) == 1 and kind == "el_press" and (elements.get(hits[0]) or {}).get("role") == "AXRow":
+        elements.chosen = " ".join(name.replace("\ufffc", " ").split())
     if len(hits) == 1:
         got = _element_line(verb, verb, verb, f"#{hits[0]}{tail}", raw, index, elements)
         if isinstance(got, Command):
@@ -344,7 +350,9 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
             got.source = raw
         return got
     if hits:
-        return Rejected(raw=raw, reason=f"{len(hits)} elements are called {quote(name)}: use #N from the list", index=index)
+        of = [w for w in (elements.whose(h) for h in hits[:8]) if w] if hasattr(elements, "whose") else []
+        how = f'say which: press {quote(name)} of {quote(of[0])}' + (f" (there is one of: {', '.join(map(quote, of[1:]))})" if of[1:] else "") if of else "use #N from the list"
+        return Rejected(raw=raw, reason=f"{len(hits)} elements are called {quote(name)}: {how}", index=index)
     if not getattr(elements, "late", False):
         return Rejected(raw=raw, reason=f"no element called {quote(name)} in the list", index=index)
     # Not on screen yet: the executor looks it up when this step's turn comes.

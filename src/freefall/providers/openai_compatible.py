@@ -64,7 +64,7 @@ class OpenAICompatibleProvider:
         vendor: str | None = None,
         *,
         screen_input: str = "image",
-        video_edge: int = 640,
+        video_edge: int = 768,
         video_frames: int = 4,
         video_history: int = 16,
         reasoning_effort: str = "",
@@ -374,7 +374,7 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         config.base_url(vendor),
         vendor=vendor,
         screen_input=getattr(config, "screen_input", "image"),
-        video_edge=getattr(config, "video_edge", 640),
+        video_edge=getattr(config, "video_edge", 768),
         video_frames=getattr(config, "video_frames", 4),
         reasoning_effort=getattr(config, "reasoning_effort", ""),
     )

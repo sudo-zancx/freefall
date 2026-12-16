@@ -564,8 +564,17 @@ def test_a_request_after_the_screen_was_read_ahead_is_only_the_words(live):
 
 def test_an_answer_held_once_and_given_again_stands(live):
     _seen, state = live
-    state["replies"] = ['press a\ndone "Tomorrow is Thursday."\n'] * 5
+    state["replies"] = ['press a\ndone "Tomorrow is Thursday."\n', 'press b\ndone "Tomorrow is Thursday."\n', 'press c\ndone "Tomorrow is Thursday."\n', 'press d\ndone "Tomorrow is Thursday."\n']
     brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("what day is it tomorrow"))
-    assert result.status == "done" and result.turns == 2 and "Thursday" in result.summary, result
+    assert result.status == "done" and result.turns == 4 and "Thursday" in result.summary, result
+
+
+def test_a_claim_repeated_with_another_action_is_not_taken_on_trust(live):
+    _seen, state = live
+    state["replies"] = ['press a\ndone "Playing Legends."\n', 'press a\ndone "Playing Legends."\n', 'done "Playing Contact."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("play Legends"))
+    assert result.turns == 3 and "Contact" in result.summary, result

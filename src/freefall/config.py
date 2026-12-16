@@ -134,7 +134,7 @@ class Config:
     # prefix cache (providers/openai_compatible.py). The clip's long edge sets
     # the cost per turn: fewer pixels, fewer tokens, faster turns.
     screen_input: str = "image"  # "image" | "video"
-    video_edge: int = 640
+    video_edge: int = 768
     # What video input sends: "window" = the front app's window at its own size, "screen" = the whole display.
     video_focus: str = "window"
     video_frames: int = 4

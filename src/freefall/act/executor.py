@@ -300,6 +300,8 @@ class Executor:
                 res.error, res.posted_t, res.injected = typed.error, typed.posted_t, typed.injected
                 if res.error is None and self.live:
                     await self.local_elements.typed(n, cmd.args["text"])
+            if cmd.verb == "el_press" and res.error is None and self.live and (t := getattr(self.local_elements, "_table", None)) is not None and hasattr(t, "only_selects"):
+                res.note = t.only_selects(n) or res.note
             res.command = cmd
             return res
         if cmd.verb == "open" and self.live:

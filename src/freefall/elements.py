@@ -59,6 +59,7 @@ class ElementTable:
     # A name that is not in this table may still be looked up when the step
     # runs (a window an earlier line of the same reply opens).
     late: bool = False
+    chosen: str = ""  # the row pressed last: "Play" right after means the Play in it
     doc: list[str] = field(default_factory=list)  # the web page, line by line, with its controls
     page: str = ""  # all the text of the web page in the window
     lists: list[tuple[str, int]] = field(default_factory=list)  # long lists: name, rows in all
@@ -98,6 +99,13 @@ class ElementTable:
             # Apps give theirs all sorts of names ("Apple Maps"): what it is for is enough when there is one.
             fields = [n for n, el in self.elements.items() if el.get("role") == "AXSearchField"]
             hits = fields if len(fields) == 1 else []
+        if not hits and " of " in want:  # `press "Play" of "Legends"`: the one in that row
+            for at in (i for i in range(len(want)) if want.startswith(" of ", i)):
+                what, whose = want[:at], want[at + 4:]
+                hits = [n for n, el in self.elements.items() if el.get("role") != "AXStaticText" and same(element_name(el)) == what
+                        and whose in (same(self._plain(t)) for t in self._names_row(n))]
+                if hits:
+                    break
         fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]
         return fit or hits
 
@@ -106,15 +114,119 @@ class ElementTable:
         want = {w for w in name.casefold().split() if len(w) > 2}
         return [element_name(el)[:60] for el in self.elements.values() if want & set(element_name(el).casefold().split())][:8]
 
+    def _plain(self, n: int) -> str:
+        """A row's name or a text without the little icons apps write into it."""
+        el = self.elements[n]
+        text = element_name(el) if el.get("role") == "AXRow" else self.text_of(n)
+        return " ".join(text.replace("\ufffc", " ").split())[:PROMPT_VALUE_CHARS].strip()
+
+    def text_of(self, n: int) -> str:
+        return str(self.elements[n].get("value") or element_name(self.elements[n])).strip()[:PROMPT_VALUE_CHARS].strip()
+
+    def _box(self, n: int) -> tuple[int, int, int, int]:
+        el = self.elements[n]
+        return el.get("at") or (el["x"], el["y"], el["w"], el["h"])
+
+    def row_of(self, n: int) -> int | None:
+        """The app's own named row that control `n` stands in."""
+        x, y, w, h = self._box(n)
+        for i, el in self.elements.items():
+            if el.get("role") == "AXRow" and i != n and element_name(el):
+                rx, ry, rw, rh = self._box(i)
+                if rx <= x + w / 2 <= rx + rw and ry <= y + h / 2 <= ry + rh:
+                    return i
+        return None
+
+    def _names_row(self, n: int) -> list[int]:
+        """What control `n` can be told by: the app's own row, else the texts next to it.
+        (Something that floats over a row, like a small player, is next to it too.)"""
+        row = self.row_of(n)
+        return [row] if row is not None else self.beside(n)
+
+    def in_row(self, name: str, kind: str, row: str) -> int | None:
+        """Of several controls called `name`, the one in the row called `row`."""
+        hits = self.find(f"{name} of {row}", kind) if row else []
+        return hits[0] if len(hits) == 1 else None
+
+    def only_selects(self, n: int) -> str:
+        """What to know after pressing row `n` of a list of things: that marks it and no more."""
+        el = self.elements.get(n) or {}
+        if el.get("role") != "AXRow" or not el.get("in_table"):
+            return ""
+        name = self._plain(n)
+        has = [element_name(b) for i, b in self.elements.items() if b.get("role") in ("AXButton", "AXMenuButton") and element_name(b) and self.row_of(i) == n]
+        x, y, w, h = self._box(n)
+        at = f"double {round((x + w / 2) * 1000 / max(1, self.width))} {round((y + h / 2) * 1000 / max(1, self.height))}"
+        return f'{quote(name)} is only selected now: nothing was opened, started or played. ' + (
+            f'Its row has {", ".join(has[:6])}: press {quote(next((b for b in has if b in ("Play", "Open")), has[0]))} of {quote(name)}' if has
+            else "" if el.get("off") else f"To open it: {at}")
+
+    def whose(self, n: int) -> str:
+        """The row control `n` stands in, by name; "" when it is in none."""
+        lead = next(iter(self._names_row(n)), None)
+        return self._plain(lead) if lead is not None else ""
+
+    def beside(self, n: int, most: int = 5) -> list[int]:
+        """The texts in the same row as control `n`, nearest first: what tells
+        one "Play" or "More" from the next, as the eye does it."""
+        x, y, w, h = self._box(n)
+        mid, right = y + h / 2, x + w
+        row = []
+        for i, t in self.elements.items():
+            if t.get("role") != "AXStaticText" or t.get("page") or len(self.text_of(i)) < 2:
+                continue
+            tx, ty, tw, th = self._box(i)
+            if th <= 120 and abs(ty + th / 2 - mid) <= max(h, th) / 2:
+                row.append((max(tx - right, x - tx - tw, 0), ty, i))
+        return [x[2] for x in sorted(row)[:most]]
+
+    def _rows(self) -> tuple[dict[int, tuple[list[str], list[str]]], set[int]]:
+        """Buttons that only their row tells apart, under the text that leads the
+        row: {text: (button names, other texts)}, and the ids those lines cover."""
+        count: dict[str, int] = {}
+        for el in self.elements.values():
+            if el.get("role") != "AXStaticText" and not el.get("page"):
+                count[element_name(el)] = count.get(element_name(el), 0) + 1
+        rows: dict[int, tuple[list[str], list[str]]] = {}
+        covered: set[int] = set()
+        for n, el in self.elements.items():
+            name = element_name(el)
+            if el.get("role") not in ("AXButton", "AXMenuButton") or el.get("page") or el.get("enabled") is False or not name or count[name] < 2:
+                continue
+            texts = self.beside(n)
+            lead = self.row_of(n) or next((t for t in texts if t in rows), texts[0] if texts else None)
+            if lead is None or self.find(f"{name} of {self._plain(lead)}", "el_press") != [n]:
+                continue
+            buttons, rest = rows.setdefault(lead, ([], []))
+            buttons.append(name[:PROMPT_VALUE_CHARS])
+            covered.add(n)
+            for t in texts:
+                if t != lead and t not in covered and t not in rows:
+                    if self._plain(t) != self._plain(lead):
+                        rest.append(self._plain(t))
+                    covered.add(t)
+        for n in [n for n, el in self.elements.items() if el.get("role") == "AXCell" and rows]:
+            if self.row_of(n) in rows:
+                covered.add(n)  # its words are in the row's line
+        return rows, covered
+
     def named_lines(self, space: str = "pixels") -> list[str]:
         """`button "Equals"`: elements by the name the model uses for them.
         An id and a place are given only where the name is missing or shared.
         (Ids next to names like "1" and "2" get mixed up.)"""
         out = []
+        rows, in_row = self._rows()
         for n, el in self.elements.items():
             if el.get("page"):
                 continue  # in the page's own document
             name, role = element_name(el), element_role(el)
+            if n in rows:
+                buttons, rest = rows[n]
+                out.append(f"row {quote(self._plain(n))}" + (f" ({', '.join(rest)})" if rest else "") + ": " + ", ".join(buttons)
+                           + (f" ({el['off']})" if isinstance(el.get("off"), str) else ""))
+                continue
+            if n in in_row:
+                continue
             if el.get("role") == "AXStaticText":
                 where = f" ({el['off']})" if el.get("off") else ""
                 out.append(f"shows {quote(str(el.get('value') or name)[:PROMPT_TEXT_CHARS])}{where}")
