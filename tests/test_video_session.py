@@ -560,3 +560,12 @@ def test_a_request_after_the_screen_was_read_ahead_is_only_the_words(live):
     assert result.status == "done", result
     said = [p["text"] for p in [b for b in seen if b["stream"]][0]["messages"][-1]["content"] if p["type"] == "text"]
     assert said[-1].startswith("The user says: press go") and "Now: " in said[-1]
+
+
+def test_an_answer_held_once_and_given_again_stands(live):
+    _seen, state = live
+    state["replies"] = ['press a\ndone "Tomorrow is Thursday."\n'] * 5
+    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("what day is it tomorrow"))
+    assert result.status == "done" and result.turns == 2 and "Thursday" in result.summary, result

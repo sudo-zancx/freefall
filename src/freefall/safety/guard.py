@@ -43,6 +43,10 @@ SENDING_APPS = re.compile(r"\b(messages|mail|outlook|slack|discord|whatsapp|tele
 # A page asking whether a person is there: that answer is the user's, never an assistant's.
 HUMAN = re.compile(r"\b(verify(ing)?\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|i\s*(am|[\u2019']m)\s+not\s+a\s+robot|are\s+you\s+a\s+(robot|human)|"
                    r"confirm\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|re?captcha|hcaptcha|performing\s+security\s+verification|press\s+(and|&)\s+hold)\b", re.I)
+# The button that writes over a file that is there already.
+OVERWRITES = re.compile(r"^(replace|overwrite|write\s+over)(\s+(file|it|existing.*))?$", re.I)
+SAYS_OVERWRITE = re.compile(r"\b(replac\w*|overwrit\w*|write\s+over)\b", re.I)
+SAYS_SAVE = re.compile(r"\b(sav(e|es|ed|ing)|export|store|file|called|named?)\b", re.I)
 RULES = """You label one step that an assistant wants to take on its user's Mac. Answer with two words: KIND ASKED
 
 KIND is what the step does if it is carried out:
@@ -179,12 +183,21 @@ class SafetyGuard:
         """Return in a chat, mail or terminal window; any press in the Phone app."""
         if SHELLS.search(self.window) and cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ()):
             return True  # every key counts in a terminal: up brings back an old command
-        if quits(cmd) or cmd.verb == "close" or shuts(cmd) or self.human_check(cmd):
+        if quits(cmd) or cmd.verb == "close" or shuts(cmd) or self.human_check(cmd) or self.overwrites(cmd) or self.new_file(cmd):
             return True
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
                 and bool(SENDING_APPS.search(self.window)))
+
+    def overwrites(self, cmd: Command) -> bool:
+        return cmd.verb == "el_press" and bool(OVERWRITES.match(element_name(cmd.args.get("element") or {}).strip()))
+
+    def new_file(self, cmd: Command) -> bool:
+        """Would this save a document that has no file yet?"""
+        save = (cmd.verb == "press" and {"cmd", "s"} <= set(cmd.args.get("keys", ()))
+                or cmd.verb == "el_press" and bool(re.match(r"file > save", element_name(cmd.args.get("element") or {}).strip(), re.I)))
+        return save and bool(re.search(r",\s*untitled\b", self.window, re.I))
 
     def human_check(self, cmd: Command) -> bool:
         """Would this step answer a page that asks whether a person is there?"""
@@ -207,6 +220,10 @@ class SafetyGuard:
         el = cmd.args.get("element") or {}
         if self.human_check(cmd):
             return "this asks whether a person is there, which only the user may answer: use another site, or say that they have to do it"
+        if self.overwrites(cmd) and not SAYS_OVERWRITE.search(self.task):
+            return "this writes over something that is there already, and the user did not ask for that: cancel, or use another name"
+        if self.new_file(cmd) and not SAYS_SAVE.search(self.task):
+            return "the user did not ask for a file: leave the document open as it is"
         if cmd.verb in ("type", "el_type") and SECRET.search(step) or cmd.verb == "el_type" and "Secure" in str(el.get("subrole", "")):
             return "passwords are the user's to type"
         if SHELLS.search(self.window) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ())):

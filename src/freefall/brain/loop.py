@@ -258,6 +258,9 @@ class Brain:
         self._shown: str | None = None  # the window's controls and texts this turn, when no picture went with them
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
+        self._held_done: str | None = None
+        self._marked: set = set()  # (kind, text) drawn for this request
+        self._quiet_after = False  # no change was seen after the last steps: the next reading tells
         self._last_word = False  # told to answer with what it has
         self._repeats = 0  # identical replies in a row after the first
         self._refusals = 0  # steps the user did not allow
@@ -318,9 +321,9 @@ class Brain:
         self.transcript, self.said, self.closed, self.extra_images = [], [], [], []
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
-        self._last_word = False
+        self._last_word, self._held_done, self._quiet_after = False, None, False
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
-        self._tried, self._steps_before = {}, []
+        self._tried, self._steps_before, self._marked = {}, [], set()
         if self.guard is not None:
             self.guard.closed, self.guard.typed = [], ""
         self.interrupted.clear()
@@ -534,9 +537,12 @@ class Brain:
             self._inspect(cmd, frame)
         elif cmd.verb == "done" and self._batch_failed:
             self.print("  done held: a step of this reply did not run")
+            self._held_done = cmd.args["text"] or None
             self.feedback.append("You wrote done, but a step before it failed or was refused. See the view and do what is missing.")
         elif cmd.verb == "done":
-            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen:
+            again = self._held_done is not None and self._held_done == cmd.args["text"]
+            self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
+            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not again:
                 # The model has not seen what its last actions did. Take the
                 # claim as a plan, not a fact: one more look decides.
                 self.print("  done held: written before the result of this turn's actions was seen")
@@ -592,6 +598,11 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
+        if cmd.verb == "mark" and res.error is None and not self.cfg.dry_run and self.cfg.text_turns:
+            key = (cmd.args["kind"], cmd.args["find"])
+            note = (f"That {cmd.args['kind']} is already on the screen." if key in self._marked else "Drawn on the screen.") + " The user has not been told anything yet: the answer goes in done."
+            self._marked.add(key)
+            self.feedback = [x for x in self.feedback if "has not been told anything yet" not in x] + [note]
         if res.note and res.note not in self.feedback:
             self.feedback.append(res.note)
         if res.error is None and not self.cfg.dry_run and self.cfg.text_turns and shuts(cmd):
@@ -939,10 +950,16 @@ class Brain:
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
+        glimpse = glimpse_of(frame) if self.cfg.text_turns else b""
+        if self._quiet_after:
+            # No frame was seen to change in time. That can be a slow window, so compare what there is to read and see.
+            same = self._shown is None or table is None or table.state_text(limit=200) + "\n" + table.page == self._shown.split("\n\n\n")[0]
+            if same and not differs(glimpse, self._glimpse):
+                self.feedback.append("Nothing changed on screen after your last steps.")
+            self._quiet_after = False
         trouble = any(w in x for x in self.feedback for w in ("rejected", "failed", "Nothing changed", "same steps", "did not move", "blocked"))
         if not words_first and self._hears < len(self.transcript) or trouble and not getattr(table, "page", ""):
             self._wants_look = True  # the user talks about what is there, or it did not go as the list had it: see for yourself
-        glimpse = glimpse_of(frame) if self.cfg.text_turns else b""
         if turn > 1 and (self._asked_look or self._acted_last) and table is not None and self._shown is not None and not words_first:
             # What its steps did. Where the texts tell, they do; where only the picture
             # changed (a game, a map, a forecast drawn as a chart), it gets the picture.
@@ -1122,6 +1139,8 @@ class Brain:
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.as_written}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                if p.verb == "open" and p.args["text"].lower().startswith("map:"):
+                    self._searched = p.args["text"][4:].strip()
                 if self.guard is not None and p.verb == "open":
                     self.guard.window += f", then {p.args['text']}"  # later lines of this reply may act there
                 if self.guard is not None and p.verb in MUTATING:
@@ -1202,7 +1221,7 @@ class Brain:
         # The same words on a picture that has moved on is not repeating itself, up to a point.
         moved = differs(self._glimpse, self._tried_at.get(view, b"")) if view in self._tried_at else False
         self._tried_at[view] = self._glimpse
-        self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > 8) else 0
+        self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > (3 if 'press "' in reply else 8)) else 0
         if self.cfg.text_turns and self._repeats and not self.cfg.dry_run:
             self.feedback.append(
                 "Those are the same steps as before, on the same screen, and it looks the same again."
@@ -1285,7 +1304,7 @@ class Brain:
             first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
             quiet = self.cfg.settle_quiet_s
             if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "inspect", "wait", "pace"}:
-                self.feedback.append("Nothing changed on screen after your last steps.")
+                self._quiet_after = True
             if first is not None and quiet > 0:
                 deadline = self.clock.now() + self.cfg.settle_most_s
                 while self.clock.now() < deadline and not self.killswitch.stopped and not self._spoke:

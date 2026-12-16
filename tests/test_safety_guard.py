@@ -146,3 +146,14 @@ def test_a_check_for_a_person_is_left_to_the_person(line, page, action):
     cmd = parse_line(line, width=1000, height=1000, elements=LATE)
     assert asyncio.run(gate.check(cmd, None, "")).action == action
     assert ("person" in guard.why) == (action == "deny")
+
+
+@pytest.mark.parametrize("line,window,task,action", [
+    ('press "Replace"', "TextEdit, Shopping List", "write a shopping list", "deny"),
+    ('press "Replace"', "TextEdit, Shopping List", "save it and replace the old one", "allow"),
+    ("press cmd+s", "TextEdit, Untitled 6", "write a shopping list", "deny"),
+    ("press cmd+s", "TextEdit, Untitled 6", "write a list and save it as Food", "allow"),
+    ("press cmd+s", "TextEdit, Report.txt", "fix the typo", "allow"),
+])
+def test_nothing_is_overwritten_or_saved_as_a_new_file_unasked(line, window, task, action):
+    assert check(line, answer="look yes", task=task, window=window)[0] == action

@@ -151,7 +151,8 @@ type in "Field" "text"    type into the field called Field; a one-line field's o
 focus "Field"
 select "old words"        select these words in the text you are in, \\n for its line ends; then type replaces them, press delete removes them
 open "App Name"           open an app or bring it to the front; also a folder: open "~/Downloads", open "Music"
-open "directions: Bristol to Cardiff"   a driving route in Maps; also open "map: pizza in Leeds"
+open "directions: Bristol to Cardiff"   a driving route in Maps
+open "map: hotel in Bath"  places of a kind in a town: finds more than typing it in the search field of Maps
 close "App Name"          close that app's windows, or the one window with that title, and nothing else
 place "App Name" left      put its window on that half of its screen; also right, top, bottom, full, center; add on second screen
 click X Y [right] [xN]    only for a thing you see in a picture of this turn and the list does not have; 0-1000 grid
