@@ -2,8 +2,8 @@
 
 `freefall companion` runs Freefall on a local OpenAI-compatible server that reads pictures. The model
 sees the front window as a picture on every turn, hears you through speech recognition on the Mac,
-and acts with its own pointer. Pictures, words and speech stay between your Mac and that server. Only the
-name of a town in a place search goes to Apple's geocoder, the service Maps uses.
+and acts with its own pointer. Pictures and words go only to that server; the speech itself stays on the
+Mac. The words of a place lookup go to Apple's geocoder, the service Maps uses, and web searches to Google.
 
 ```toml
 # ~/.config/freefall/config.toml  (top level, above any [table])
@@ -30,7 +30,7 @@ what the moment calls for (`brain/talk.py`, `companion.py`):
 
 The mind may disagree: it wants to act in a conversation, or only answers an order. Then it is asked once to read
 the words again, and that decides. On 167 invented moments, run twice, 54 of 57 orders were acted on and 1 and 2 of the 103
-others would have started something. A sentence with a pause in it is read as one sentence. The question takes about 0.6 s.
+others would have started something; 7 could be read either way and are not counted. Terminal commands: 38 of 38 judged as intended, twice. A sentence with a pause in it is read as one sentence. The question takes about 0.6 s.
 
 "Stop" works at once and needs no model. While you speak, whatever is being read ahead is dropped, so your words
 do not queue behind a long page.
@@ -99,8 +99,11 @@ are examples and not reliability figures. Results were read back from the app or
 | Job | Time |
 |---|---|
 | Three current iPads compared with price, screen and weight, with a pick | 29 s |
-| A weekend in Bath: hotel, two sights with opening times, lunch | 27 s |
+| A weekend trip: hotel, two sights with opening times, lunch | 27 s |
 | Two Rome hotels, weather, opening times, and a dinner place added halfway | 57 s |
+| A failing test in a practice folder: cause found, fixed, shown passing, in its own terminal window | 34 s |
+| Free disk space, read in the terminal | 10 s |
+| Set the Mac's volume | 4 s |
 | Skip a song, pause, say what is playing | 2 to 4 s |
 | A sum, the newest download, two windows side by side | 3 to 4 s |
 | Three buildings looked up on Wikipedia, comparison written in TextEdit | 43 s |

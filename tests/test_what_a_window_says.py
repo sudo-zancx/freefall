@@ -8,7 +8,7 @@ def table(*els):
 
 
 def test_the_end_of_a_long_row_is_there():
-    name = "Frothee, Cafe · 33 mi, Closed till Wednesday at eight in the morning · Like 100%"
+    name = "Sample Cafe, Coffee · 3 km, Closed till Wednesday at eight in the morning · Like 100%"
     t = table({"role": "AXButton", "title": name})
     assert "Like 100%" in t.named_lines()[0]
     assert t.find(name[:62], "el_press") == [1]

@@ -60,7 +60,7 @@ def video_provider(**over):
     cfg.screen_input = "video"
     for k, v in over.items():
         setattr(cfg, k, v)
-    return get_provider("openai-compatible:qwen4-hq", cfg)
+    return get_provider("openai-compatible:test-model", cfg)
 
 
 def decode(part: dict) -> bytes:
@@ -160,7 +160,7 @@ def test_attached_crops_stay_images_beside_the_clip(server):
 
 def test_image_mode_is_unchanged(server):
     seen, _ = server
-    p = get_provider("openai-compatible:qwen4-hq", Config())
+    p = get_provider("openai-compatible:test-model", Config())
     assert p.coordinate_space == PIXELS and not hasattr(p, "frames_wanted")
     run(p, [frame(1)])
     run(p, [frame(2)])
@@ -173,7 +173,7 @@ def test_unknown_screen_input_is_refused():
     cfg = Config()
     cfg.screen_input = "hologram"
     with pytest.raises(ValueError):
-        get_provider("openai-compatible:qwen4-hq", cfg)
+        get_provider("openai-compatible:test-model", cfg)
 
 
 def at(t: float, seq: int) -> Frame:
@@ -289,7 +289,7 @@ def test_a_failed_read_ahead_costs_nothing(live):
 def test_screenshot_mode_never_reads_ahead(live):
     seen, _ = live
     cfg = Config()
-    p = get_provider("openai-compatible:qwen4-hq", cfg)
+    p = get_provider("openai-compatible:test-model", cfg)
     run(p, [frame(1)])
     assert asyncio.run(p.observe([frame(2)])) is False and len(seen) == 1
 

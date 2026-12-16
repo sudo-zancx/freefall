@@ -11,15 +11,15 @@
 
 This is a fork of [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall), the open-source voice and screen agent that works with any model. The fork goes deep on one question: how good can it get on a model you run yourself?
 
-> Early and moving fast. It controls a real Mac and it does get things wrong, so watch it work. Esc twice stops everything.
+> Early and moving fast. It controls a real Mac and it does get things wrong, so watch it work. Esc twice stops the job.
 
 ## What it does
 
-- **Talks like a person, works like an agent.** It tells an order from chat. While you are only talking, nothing on the Mac can move.
+- **Talks like a person, works like an agent.** It tells an order from chat, and while it takes your words as chat it runs no steps. It misjudges that now and then; see the table.
 - **Takes on whole jobs.** It plans, notices when a step did not work, steps back when it is stuck, and looks up what may be out of date.
-- **Uses the Mac natively.** It presses controls by name, reads what has no name with Apple Vision, and leaves your mouse alone.
+- **Uses the Mac natively.** It presses controls by name, reads what has no name with Apple Vision, and has a pointer of its own. A click on something unnamed borrows yours for an instant.
 - **Has its own terminal.** It opens a window of its own and never types in yours. Every command is checked against what you asked before it runs.
-- **Stays home.** Screen, words and speech go between your Mac and your model server. Web pages it opens load as usual, and a place search sends the town's name to Apple.
+- **Stays home.** Speech is recognised on the Mac. Pictures of your screen and the text of what you say go only to your model server. Web searches go to Google, place lookups to Apple, and pages it opens load as usual.
 
 <p align="center"><img src="assets/local/mind.svg" alt="How it thinks: hear, look, think, act, check. When it is stuck it steps back, rethinks and starts afresh." width="100%"></p>
 
@@ -34,11 +34,11 @@ This is a fork of [walidboulanouar/freefall](https://github.com/walidboulanouar/
 | Wrong "I'm done" claims it caught itself | 8 of 11 |
 | Terminal commands judged correctly | 38 of 38, in two runs |
 
-These are our own small test sets, and the wording of the rules was tuned while using them. **Not good yet:** chess puzzles, finding a song in Music quickly, and everything nobody has tried. There is no side-by-side with OpenAI Skydive yet; [building that benchmark](#help-build-it) is the most useful thing you could do. More numbers and limits: [VIDEO_INPUT.md](VIDEO_INPUT.md).
+The times are one run each on one setup. The tests are our own small sets, and the wording of the rules was tuned while using them. **Not good yet:** chess puzzles, finding a song in Music quickly, and everything nobody has tried. There is no side-by-side with OpenAI Skydive yet; [building that benchmark](#help-build-it) is the most useful thing you could do. More numbers and limits: [VIDEO_INPUT.md](VIDEO_INPUT.md).
 
 ## Try it
 
-You need an Apple silicon Mac, Python 3.11 or later, the Command Line Tools, and an OpenAI-compatible server with a model that reads pictures. Calls by voice use Apple's on-device speech recognition and need macOS 26; typing works without it.
+You need an Apple silicon Mac, Python 3.11 or later, the Command Line Tools, and an OpenAI-compatible server with a model that reads pictures and `video_url` clips. Only Basalt has been tested; its prefix cache matters a lot for speed. You need macOS 14 and Swift 6. Calls by voice use Apple's on-device speech recognition: macOS 26, with the speech model for your language installed. Typing works without it.
 
 ```bash
 git clone --branch feat/video-session-local https://github.com/GITHUB_USER/freefall
@@ -51,21 +51,24 @@ make app
 provider = "openai-compatible:YOUR-MODEL"
 screen_input = "video"
 video_edge = 768
+reasoning_effort = "none"
 
 [base_urls]
 openai-compatible = "http://127.0.0.1:8000/v1"   # your server
 ```
 
 ```bash
-.venv/bin/freefall doctor              # what is missing, in plain words
+.venv/bin/freefall doctor              # which permissions are missing (it does not test your server)
 .venv/bin/freefall companion --yes-live
 ```
+
+The terminal app you start it from needs Screen Recording, Accessibility and Input Monitoring in Privacy & Security, and a restart after that. Calls also need the microphone.
 
 Control-Shift-Space opens the panel; the microphone button starts a call. A server on another machine should be reached over `https://` or an SSH tunnel, because your screen travels to it; plain `http://` to another machine is refused unless you allow it yourself. The rest is in [VIDEO_INPUT.md](VIDEO_INPUT.md).
 
 ## What it will not do
 
-Whatever it is told, it does not spend money, type passwords, use `sudo`, log in to servers, or answer macOS permission prompts. Sending, deleting and installing need your own words asking for exactly that. The model makes part of these judgments and can be wrong: try it on things you can undo. To report a hole, see [SECURITY.md](SECURITY.md).
+It is built not to spend money, type passwords, use `sudo`, open SSH sessions or answer macOS permission prompts, and to send, delete or install only when your own words ask for exactly that. Some of this is fixed rules and some is the model's judgment, and either can miss. The companion does not stop to ask each time, so try it on things you can undo.
 
 ## Help build it
 

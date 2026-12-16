@@ -85,11 +85,11 @@ def mind(w=1600, h=560):
 
 
 def timed(w=1600, h=600):
-    jobs = [("Find a bug, fix it, show the test pass", 34), ("Compare three current iPads, with a pick", 29), ("Plan a weekend in Bath and write it up", 27),
+    jobs = [("Find a bug, fix it, show the test pass", 34), ("Compare three current iPads, with a pick", 29), ("Plan a weekend trip", 27),
             ("Free disk space, read in the terminal", 10), ("Set the Mac's volume", 4)]
     css = "".join(f".t{i}{{transform-origin:690px 0;animation:w 1.1s {i * .12:.2f}s cubic-bezier(.2,.8,.2,1) both}}" for i in range(5)) + "@keyframes w{from{transform:scaleX(0)}}"
     out = [f'<rect width="{w}" height="{h}" rx="28" fill="#0d0e18"/>', text(80, 106, "Real jobs, real seconds", 46, weight=750, more='letter-spacing="-1.4"'),
-           text(80, 150, "One run each on a Mac, with Qwen 35B on a PC in the same room.", 24, "#a9abc0")]
+           text(80, 150, "One run each on a Mac, with Qwen 35B on a PC on the same network.", 24, "#a9abc0")]
     for i, (name, s) in enumerate(jobs):
         y = 206 + i * 70
         out.append(text(80, y + 31, name, 26, "#dfe0ee") + f'<rect class="t{i}" x="690" y="{y}" width="{s * 20}" height="44" rx="10" fill="url(#drop)"/>' + text(690 + s * 20 + 18, y + 32, f"{s} s", 28, weight=700))
