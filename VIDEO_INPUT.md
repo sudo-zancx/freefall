@@ -83,7 +83,7 @@ than its own words.
 ## Safety
 
 A short question to the same model decides about steps whose words could matter (`safety/guard.py`).
-Some things are refused whatever it answers: spending money, typing passwords, typing in a terminal,
+Some things are refused whatever it answers: spending money, typing passwords, typing in a terminal window it did not open itself,
 answering "are you human" checks, writing over a file or saving a new one that was not asked for.
 Closing something that was never saved stops at macOS's question: whether to throw it away is yours to say.
 A click by position is judged by the control that is really there. Keys that force apps to quit, lock the screen or

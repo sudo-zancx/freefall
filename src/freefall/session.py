@@ -13,6 +13,7 @@ import asyncio
 import time
 from pathlib import Path
 
+from .act.shell import OwnShells
 from .brain.loop import RunResult, timing_table
 
 FORGET_TOKENS = 30_000  # a conversation longer than this starts over before the next request
@@ -77,6 +78,7 @@ class LiveSession:
         self.executor.local_elements = LocalElements(ring)
         self.executor.system_prompt = system_prompt
         guard = SafetyGuard(self.provider.ask, printer=out)
+        self.executor.shells = guard.shells = OwnShells()
         gate = SafetyGate(guard, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check, confirm=guard.confirm, live=True,
                           confirmations=cfg.confirmations)
         self._telemetry = lambda: Telemetry(cfg.runs_dir, clock, enabled=self.log)

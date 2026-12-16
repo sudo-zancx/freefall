@@ -18,6 +18,7 @@ from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
 from .mapping import Mapping
+from .shell import NEW
 
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
@@ -360,6 +361,7 @@ class Executor:
         self._keys_t = 0.0  # when the last key event was posted (monotonic)
         self._hand = (0.0, 0.0, 0.0)  # where Freefall's pointer went last (global points), and when it got there
         self.overlay = None  # overlay.Overlay: shows each action where it happens
+        self.shells = None  # act.shell.OwnShells, where Freefall may have terminal windows of its own
         self._pressed = ("", 0.0)  # the control pressed last, by name, and when
         self.local_open = False  # `open "App"` launches or activates the app
 
@@ -372,6 +374,12 @@ class Executor:
             if await asyncio.to_thread(self.system_prompt):
                 res.error = ASKING
                 return res
+        if cmd.verb == "el_type" and self.live and self.shells is not None and not await asyncio.to_thread(self.shells.refuses):
+            # A terminal has one place to type in, whatever it was called.
+            as_typed = Command("type", {"text": cmd.args["text"]}, f'type "{cmd.args["text"]}"', cmd.index, source=cmd.as_written)
+            res = await self.execute(as_typed, frame)
+            res.command = cmd
+            return res
         if cmd.verb in ELEMENT_VERBS:
             if self.local_elements is None:
                 # Only a client that sent the element table can act on its ids.
@@ -492,7 +500,11 @@ class Executor:
                         at = await places.locate(town.group(2))
                     elif "," in name:  # "Lakhta Center, Saint Petersburg" is one place, and not the one in Florida
                         at = await places.locate(name[4:].strip())
-                res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
+                own = self.shells is not None and NEW.fullmatch(name)
+                if own:
+                    res.error, name = await asyncio.to_thread(self.shells.open_new), "Terminal"
+                else:
+                    res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error and "find application" in res.error:
                     app, why = await asyncio.to_thread(window_called, name)  # a window, by its title
                     res.error, name = (None, app) if app else (why or res.error, name)
