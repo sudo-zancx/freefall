@@ -459,6 +459,37 @@ class LocalElements:
             await asyncio.sleep(0.02)
         return f"opened, but the front window is {seen or 'unknown'}"
 
+    def page_address(self) -> str:
+        """The address of the web page in front once it has loaded, else ""."""
+        f = self._latest()
+        pid = f.meta.get("focus_pid") if f is not None else None
+        if not pid:
+            return ""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.15)
+            root = _attr(AS, app, "AXFocusedWindow")
+            web = _web_area(AS, root) if root is not None else None
+            return "" if web is None or _attr(AS, web, "AXLoaded") is False else str(_attr(AS, web, "AXURL") or "")
+        except Exception:
+            return ""
+
+    async def page_up(self, site: str, before: str, timeout: float = 8.0) -> bool:
+        """Wait until the page that was just opened is there: at that address, or
+        at another one than before, where the site sent the browser on to."""
+        def plain(x: str) -> str:
+            return x.split("://")[-1].removeprefix("www.").rstrip("/").casefold()
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            now = await asyncio.to_thread(self.page_address)
+            if now.startswith("http") and (plain(now) == plain(site) or now != before):
+                return True
+            await asyncio.sleep(0.1)
+        return False
+
     async def resolve(self, name: str, verb: str, timeout: float = 1.5, number: int = 0):
         """(id, element, frame) for a control named in the reply before it was
         on screen, or the reason it cannot be used. Only in the app this reply

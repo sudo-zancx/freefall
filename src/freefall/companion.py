@@ -128,6 +128,7 @@ class Companion:
     async def _answer(self, typed: bool) -> None:
         talk, ears = self.talk, self.ears
         task = self.doing if self.working else ""
+        unsure = ""
         m = await talk.judge(0.0, task, typed)
         if m.kind == WAIT:
             await ears.silence(LONG)  # with the silence known, is it still that?
@@ -146,8 +147,10 @@ class Companion:
                 await self._do(typed)
                 return
             m.kind = TALK
+            unsure = "(They may have meant this as an order. If it was one, say in a few words what you would do and ask whether to go ahead.)\n"
         words = talk.words
         picture, about = await self._look() if m.kind == LOOK else (None, "")
+        about += unsure
         if task:
             about += f'(You are working on this for them meanwhile: "{task[:300]}". It goes on by itself.)\n'
         if typed:
@@ -179,7 +182,7 @@ class Companion:
         offer = self.talk.offer()
         words = self.talk.take()
         if s is None:
-            self.talk.add("Freefall", "(I could not do that: I cannot see the screen now)")
+            self.talk.add("Freefall", "(That did not work just then: the screen was asleep or locked. It may be on again by now.)")
             return
         # A bare "yes, do that" means nothing without what it answers.
         self.doing = words + (f' (you had just said to them: "{offer[:400]}")' if offer else "")

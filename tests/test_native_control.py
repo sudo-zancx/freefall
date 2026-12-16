@@ -263,7 +263,7 @@ def test_he_waits_for_a_macos_prompt_and_carries_on():
 def test_a_route_opens_in_maps_and_nothing_else_does():
     assert ex.maps_address("directions: Bristol to Cardiff") == "maps://?saddr=Bristol&daddr=Cardiff&dirflg=d"
     assert ex.maps_address("map: a&b=c") == "maps://?q=a%26b%3Dc"
-    assert ex.maps_address("https://x.com") is None and ex.open_locally("https://x.com") == "open takes an app name or a folder"
+    assert ex.maps_address("https://x.com") is None and ex.open_locally("file:///tmp/x") == "open takes an app name, a folder or a web address"
 
 
 def test_the_desk_says_what_shows_and_where_the_mouse_is():

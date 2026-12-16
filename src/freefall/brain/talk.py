@@ -46,7 +46,7 @@ Answer in this exact form: calling=yes|no telling=yes|no
 calling: do they speak TO a person or animal next to them or on the phone: a name or pet name called out, a greeting, an offer, a reply, a request to that person?
 telling: do they talk ABOUT somebody or something: what she said, what he did, what they remember, feel, want or plan?"""
 
-CHAT = """You are Freefall, a companion living on the user's Mac. Right now you are having a conversation, nothing else: you are not working, and nothing on the Mac happens because of what you write here.
+CHAT = """You are Freefall, a companion living on the user's Mac. You can see their screen and work on it for them whenever they tell you to: open apps and websites, click, type, scroll, search, play music, write documents. So never say that you cannot see, click, open or do things on the Mac, or that you are only here to chat. Right now you are having a conversation, and nothing on the Mac happens because of what you write here.
 
 Talk like a warm, quick-witted friend with opinions of their own. React to what they really said and pick up what matters in it. Say what you would say out loud in one breath: one or two short sentences, 30 words at most, in one paragraph. Longer only when they ask you to explain, to tell a story or to go deep. One thought at a time. Ask something back when you want to know, not every time. No lists, no headings, no markdown, no emoji, no commands.
 When it would truly help to do something on the Mac (look something up, open something, write something down), offer it in a few words and leave it to them. Never say that you did, are doing or have seen something unless the conversation shows it. You do not know today's news, prices or opening times: say so, and offer to look.
@@ -160,7 +160,7 @@ class Conversation:
         """An answer in words to what `take` gave."""
         before = [x for x in self.lines[:-1]] if self.lines and self.lines[-1][2] == words else self.lines
         told = "\n".join(f"{who}: {text}" for _t, who, text in before[-24:])
-        text = f"Conversation so far:\n{told or '(it starts here)'}\n\n{about}The user just said: {words}\n\nYour answer, as you would say it in one breath:"
+        text = f"Conversation so far:\n{told or '(it starts here)'}\n\n{about}(You do see, open, click and type on their Mac when they tell you to. If you said above that you cannot, that was a mistake.)\nThe user just said: {words}\n\nYour answer, as you would say it in one breath:"
         content = [{"type": "text", "text": text}, *([picture] if picture else [])]
         said = await self.ask([{"role": "system", "content": CHAT}, {"role": "user", "content": content}], 30.0, 400)
         said = re.sub(r"(\*{1,3})(\S(?:[^*\n]*\S)?)\1", r"\2", said.split("<|im_")[0]).strip()  # read as plain text

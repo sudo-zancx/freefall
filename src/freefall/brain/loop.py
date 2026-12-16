@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
 
 from ..act.events import HeldState, OSEvent
-from ..act.executor import ExecResult
+from ..act.executor import ExecResult, web_address
 from ..act.mapping import Mapping
 from ..act.places import IN_TOWN
 from ..clock import ActionTiming, SessionClock
@@ -115,9 +115,27 @@ def global_shortcut(cmd: Command) -> bool:
     return keys in GLOBAL_COMBOS
 
 
+def round_again(lines: list[str], most: int = 8) -> int:
+    """How many steps long the round is that `lines` has just gone through once
+    more, or 0. Writing or opening the very same thing again after a shortcut puts
+    it in the same place: once is enough. Other rounds (a game, rows of a table,
+    tabbing through fields) are fine for a while."""
+    for n in range(2, most + 1):
+        if len(lines) < 2 * n or lines[-n:] != lines[-2 * n:-n]:
+            continue
+        block = lines[-n:]
+        writes = any(re.match(r"(type|open|find)\b", x) for x in block)
+        resets = any(re.match(r"open\b|press (cmd|ctrl)\+(?!v\b)", x) for x in block)
+        if writes and resets or lines[-12 * n:] == block * 12:
+            return n
+    return 0
+
+
 def same_app(opened: str, front: str) -> bool:
     """Is `front` (the frontmost app's name) what `open "opened"` asked for?
     Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder."""
+    if web_address(opened):
+        return bool(BROWSERS.search(front))
     a = opened.strip().lower().removesuffix(".app").strip()
     b = front.strip().lower().removesuffix(".app").strip()
     return bool(a and b) and (a in b or b in a or b == "finder")
@@ -1238,7 +1256,7 @@ class Brain:
                 if p.verb == "find" or p.verb == "press" and {"return", "enter"} & set(p.args.get("keys") or ()) and searching:
                     looked.append(p.as_written[:60])
                 if p.verb == "open":
-                    in_web = bool(BROWSERS.search(p.args["text"]))
+                    in_web = bool(BROWSERS.search(p.args["text"]) or web_address(p.args["text"]))
                 searching = (in_web or p.verb != "type") and p.verb in ("type", "el_type") and "\n" not in p.args["text"] and len(p.args["text"]) < 200 or p.verb == "wait" and searching
                 if self.cfg.text_turns and not self.cfg.dry_run and p.verb == "say" and (looked or elsewhere):
                     # Out loud there is no taking it back: not before the window it talks about was seen.
@@ -1255,6 +1273,13 @@ class Brain:
                         over.append(p.raw)
                         self.print(f"reply cut: {p.raw} again and again")
                         self.feedback.append(f"Your reply was cut after {p.raw} {same - 1} times in a row. See what it did before going on.")
+                    continue
+                if self.cfg.text_turns and (n := round_again([*kept, p.raw])):
+                    if not over:
+                        over.append(p.raw)
+                        del kept[-(n - 1):]  # the model goes on the way it sees itself write
+                        self.print(f"reply cut: the same {n} steps again")
+                        self.feedback.append(f"Your reply was cut: you were writing the same {n} steps again without seeing what they did. Look now. What you opened may still be loading: then wait.")
                     continue
                 n_cmds += 1
                 kept.append(p.raw)

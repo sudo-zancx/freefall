@@ -5,6 +5,7 @@ import asyncio
 import math
 import random
 import time
+import re
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -53,6 +54,27 @@ def maps_address(target: str, at: tuple[float, float] | None = None) -> str | No
     return f"maps://?q={quote(m.group(1), safe='')}"
 
 
+def web_address(target: str) -> str | None:
+    """The https address `open "github.com"` means, or None. Only plain web
+    addresses: no other scheme, no name or password in it, no bare machine name."""
+    t = target.strip()
+    m = re.fullmatch(r"(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(/[^\s\\]*|\?[^\s\\]*)?", t, re.I)
+    if not m or m.group(1).lower().endswith((".app", ".local", ".txt", ".pdf", ".md", ".sh", ".command")) and "://" not in t:
+        return None
+    return "https://" + m.group(1).lower() + (m.group(2) or "")
+
+
+def web_browser() -> str:
+    """The name of the user's own browser."""
+    try:
+        from AppKit import NSURL, NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(NSURL.URLWithString_("https://example.com"))
+        return str(app.lastPathComponent()).removesuffix(".app")
+    except Exception:
+        return "Safari"
+
+
 def open_locally(target: str, at: tuple[float, float] | None = None) -> str | None:
     """Launch or bring forward an app by name, or open a folder. None on success."""
     import os
@@ -69,8 +91,10 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
         argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
     elif address := maps_address(target, at):
         argv = ["/usr/bin/open", address]
+    elif address := web_address(target):
+        argv = ["/usr/bin/open", address]  # a new tab in the user's own browser
     elif target.startswith("-") or "/" in target or ":" in target:
-        return "open takes an app name or a folder"
+        return "open takes an app name, a folder or a web address"
     else:
         argv = ["/usr/bin/open", "-a", target]
     try:
@@ -327,6 +351,8 @@ class Executor:
                     res.error = await asyncio.to_thread(self.local_elements.menu, f"Go > {place}")
             else:
                 at = town = None
+                site = web_address(name)
+                before = await asyncio.to_thread(self.local_elements.page_address) if site and self.local_elements is not None else ""
                 if name.lower().startswith("map:"):
                     from . import places
 
@@ -335,7 +361,12 @@ class Executor:
                 res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
-                    res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
+                    if site:
+                        res.error = await self.local_elements.app_in_front(web_browser())
+                        if res.error is None and not await self.local_elements.page_up(site, before):
+                            res.note = f"{name} is still loading. Wait for it; opening it again only makes another tab."
+                    else:
+                        res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
                     if res.error is None and town:
                         res.note = (f"Maps searched around {places.LAST}. If another town of that name is meant, add its country." if at and places.LAST else "" if at else
                                     f"Where {town.group(2)} is could not be found out: Maps searched around the user instead. Check the town of what it lists.")

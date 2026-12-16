@@ -86,6 +86,7 @@ def test_talk_gets_words_back_and_never_touches_the_mac(mate):
         speak(m, "I keep opening Safari and wasting hours.")
         await asyncio.sleep(0.3)
         assert mate.shown == ["Tell me more."] and not mate.ran
+        assert "may have meant this as an order" not in str(mate.asked)
 
     asyncio.run(go())
 
@@ -303,5 +304,6 @@ def test_thinking_aloud_that_sounds_like_an_order_is_only_talked_about(mate):
         speak(m, "Write down how I feel.")
         await asyncio.sleep(0.4)
         assert mate.shown == ["Tell me more."] and not mate.ran
+        assert "may have meant this as an order" in str(mate.asked[-1])
 
     asyncio.run(go())
