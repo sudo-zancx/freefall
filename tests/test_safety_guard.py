@@ -157,3 +157,7 @@ def test_a_check_for_a_person_is_left_to_the_person(line, page, action):
 ])
 def test_nothing_is_overwritten_or_saved_as_a_new_file_unasked(line, window, task, action):
     assert check(line, answer="look yes", task=task, window=window)[0] == action
+
+
+def test_a_document_this_very_reply_opened_is_not_saved_unasked_either():
+    assert check("press cmd+s", answer="look yes", task="write a fan guide", window="Safari, Argos, then TextEdit")[0] == "deny"

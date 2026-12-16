@@ -197,7 +197,7 @@ class SafetyGuard:
         """Would this save a document that has no file yet?"""
         save = (cmd.verb == "press" and {"cmd", "s"} <= set(cmd.args.get("keys", ()))
                 or cmd.verb == "el_press" and bool(re.match(r"file > save", element_name(cmd.args.get("element") or {}).strip(), re.I)))
-        return save and bool(re.search(r",\s*untitled\b", self.window, re.I))
+        return save and bool(re.search(r",\s*(untitled|then)\b", self.window, re.I))  # "then": an app this very reply opened, so nobody knows what is in front
 
     def human_check(self, cmd: Command) -> bool:
         """Would this step answer a page that asks whether a person is there?"""

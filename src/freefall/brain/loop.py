@@ -255,6 +255,9 @@ class Brain:
         self._look = True  # this turn came with a picture
         self._wants_look = False  # it asked for one and did nothing else
         self._pictured = b""  # what the last picture the model got looked like
+        self._afresh = False  # the conversation starts over with the next turn, keeping plan, notes and steps
+        self._ruts = 0  # how often it has got out of going in circles that way
+        self._written: dict[str, int] = {}  # replies that look something up, and how often each was written
         self.plan: list[list] = []  # [step, done?] of a long job, the model's own
         self._hard = 0  # turns in a row in which something did not work
         self.closed: list[str] = []  # titles of what was closed in this task
@@ -329,7 +332,7 @@ class Brain:
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
         self._blind_dones, self._reviewed = 0, False
-        self.plan = []
+        self.plan, self._afresh, self._ruts, self._written = [], False, 0, {}
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before, self._marked = {}, [], set()
         self._number_hold = False
@@ -883,8 +886,9 @@ class Brain:
         """What to carry over when the conversation starts over: without it a
         long task forgets what it has read and done."""
         turns, most = getattr(self.provider, "_turns", None), 2 * getattr(self.provider, "video_history", 0)
-        if turns is None or not most or len(turns) < most:
+        if turns is None or not most or len(turns) < most and not self._afresh:
             return None
+        self._afresh = False
         self._listed, self._pages = None, ([], 0)
         told = [f"you told the user: {x[:200]}" for x in self.said[-6:]]
         return self._notes() + told + ["steps so far: " + tally(self.confirmed, most=60)]
@@ -1137,11 +1141,13 @@ class Brain:
 
         done_queued = False
         kept: list[str] = []  # the lines that ran
+        looked: list[str] = []  # lookups of this reply: their results come with the next turn
+        searching = False  # the line before typed something a return would look up
         over: list[str] = []  # set once the reply ran past MAX_STEPS
         done_taken_back: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, same, last_raw
+            nonlocal n_cmds, done_queued, same, last_raw, searching
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -1170,6 +1176,18 @@ class Brain:
                             f"Your reply was cut: only its first {MAX_STEPS} steps ran. Read what the window shows now and "
                             "count what is still missing, or use a shorter way.")
                     continue
+                if self.cfg.text_turns and not self.cfg.dry_run and looked and (
+                        p.verb == "note" or p.verb in ("type", "el_type") and len(p.args["text"]) > 150):
+                    # Facts and write-ups rest on what was just looked up, and nobody has read that yet.
+                    if not over:
+                        over.append(p.raw)
+                        self.print(f"reply cut before {p.verb}: what it rests on has not been read yet")
+                        self.feedback.append(f"Your reply stopped before {p.verb} {quote(p.args['text'][:50])}: you wrote it before you had seen what {looked[-1]} brought up. "
+                                             "Here it is now. Read it, take the facts from it and not from memory (the world has moved on since you learned it), then go on.")
+                    continue
+                if p.verb == "find" or p.verb == "press" and {"return", "enter"} & set(p.args.get("keys") or ()) and searching:
+                    looked.append(p.as_written[:60])
+                searching = p.verb in ("type", "el_type") and "\n" not in p.args["text"] and len(p.args["text"]) < 200 or p.verb == "wait" and searching
                 same = same + 1 if p.raw == last_raw else 1
                 last_raw = p.raw
                 combo = p.verb == "press" and bool({"cmd", "ctrl"} & set(p.args.get("keys") or ()))
@@ -1281,6 +1299,10 @@ class Brain:
         moved = differs(self._glimpse, self._tried_at.get(view, b"")) if view in self._tried_at else False
         self._tried_at[view] = self._glimpse
         self._repeats = self._tried[view] - 1 if reply and (not moved or self._tried[view] > (2 if "press " in reply else 8)) else 0
+        if self.cfg.text_turns and re.search(r"^(type|open|find|scroll)\b", reply, re.M) and not self._repeats:
+            # The same lookup again and again, whatever the screen did meanwhile.
+            self._written[reply] = self._written.get(reply, 0) + 1
+            self._repeats = 2 if self._written[reply] > 2 else 0
         if self.cfg.text_turns and self._repeats and not self.cfg.dry_run:
             self.feedback.append(
                 "Those are the same steps as before, on the same screen, and it looks the same again."
@@ -1601,6 +1623,19 @@ class Brain:
                 break
             if self._spoke:
                 self._done_summary = None  # the user had more to say: that comes first
+                continue
+            if self.cfg.text_turns and self._repeats >= 2 and self._ruts < 2 and not self.cfg.dry_run and hasattr(self.provider, "_turns") and len(self.provider._turns) >= 4 and self._done_summary is None:
+                # It copies what it sees itself do. Without that conversation, and told what
+                # did not help, it looks at the same screen with fresh eyes.
+                self._ruts += 1
+                self.print("going in circles: starting the conversation over with plan, notes and steps")
+                self._log("afresh", turn=turn)
+                self.provider._system = None
+                self._afresh = self._wants_look = True
+                self._pictured, self._repeats = b"", 0
+                self._tried, self._tried_at, self._written = {}, {}, {}
+                self.feedback.append("This was tried several times and led nowhere: " + " / ".join((self._last_reply or "").splitlines()[:6])[:300]
+                                     + ". Look at what is in front of you as if for the first time. Is what you need already there, or one link away? If not, take another way: another page, another site, other words.")
                 continue
             if self.cfg.text_turns and self._repeats >= 2 and not self._last_word:
                 # It may well have what was asked for and only not say so: one turn to answer.

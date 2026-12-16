@@ -32,6 +32,7 @@ class LiveSession:
         self.brain = None
         self._watch: asyncio.Task | None = None
         self._opened = self._told_call = False
+        self.stuck = False  # the last request ended going in circles
 
     # ------------------------------------------------------------------ life
     async def open(self) -> str | None:
@@ -130,7 +131,7 @@ class LiveSession:
 
     def fresh(self) -> None:
         """The conversation has started over: nothing in it has been shown or said."""
-        self._opened = self._told_call = False
+        self._opened = self._told_call = self.stuck = False
         if self.brain is not None:
             self.brain._listed, self.brain._pages, self.brain._seen_view = None, ([], 0), None
 
@@ -184,6 +185,7 @@ class LiveSession:
         brain.print(f"result: {result.status} after {result.turns} turn(s), {len(result.timings)} command(s)"
                     + (f": {result.summary}" if result.summary else "") + (f" [{result.error}]" if result.error else ""))
         self.out(timing_table(result.timings))
+        self.stuck = result.status in ("asked", "error", "timeout") and str(result.summary).startswith("Stopped") or result.status in ("error", "timeout") or getattr(brain, "_ruts", 0) > 0
         self.unheard = " ".join(brain.transcript[brain._hears:])  # said as it was finishing: still to do
         return result
 
@@ -191,4 +193,6 @@ class LiveSession:
         """The conversation has grown long enough to slow replies and blur what matters."""
         t = getattr(self.provider, "timing", None)
         turns = len(getattr(self.provider, "_turns", ()))
+        if self.stuck:
+            return True  # the next request must not go on with what led nowhere
         return (getattr(t, "input_tokens", None) or 0) > FORGET_TOKENS or turns >= 2 * getattr(self.provider, "video_history", 16) - 12

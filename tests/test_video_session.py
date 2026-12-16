@@ -339,20 +339,20 @@ def test_a_runaway_reply_is_cut_and_a_repeating_run_ends(live):
     from freefall.brain.loop import MAX_STEPS
 
     _, state = live
-    state["replies"] = ["".join(f"press {'a' if i % 2 else 'b'}\n" for i in range(150))] * 6
-    brain, backend, _ = brain_on(video_provider(), max_turns=6, text_turns=True, done_needs_look=True)
+    state["replies"] = ["".join(f"press {'a' if i % 2 else 'b'}\n" for i in range(150))] * 14
+    brain, backend, _ = brain_on(video_provider(), max_turns=14, text_turns=True, done_needs_look=True)
     brain.decider.answers["step_done"] = 0.1
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("count"))
     assert result.status == "asked" and "repeating" in result.summary, (result, brain.confirmed[-3:])
-    # Three times the same, then one turn to answer with what it has.
-    assert result.turns == 4 and result.commands == 4 * MAX_STEPS
+    # Three times the same, twice over with fresh eyes, then one turn to answer with what it has.
+    assert result.turns == 10 and result.commands == 10 * MAX_STEPS
 
 
 def test_a_run_going_in_circles_may_still_answer(live):
     seen, state = live
-    state["replies"] = ["press a\n"] * 3 + ['done "Open till nine."\n']
-    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    state["replies"] = ["press a\n"] * 9 + ['done "Open till nine."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=14, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("find one that is open"))
     assert result.status == "done" and "nine" in result.summary, result
@@ -587,3 +587,24 @@ def test_a_long_job_is_looked_over_once_before_it_ends(live):
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("plan a day"))
     assert result.status == "done" and result.turns == 3 and "from memory" in result.summary, result
+
+
+def test_nothing_is_noted_or_written_up_before_what_it_rests_on_was_read(live):
+    seen, state = live
+    state["replies"] = ['find "champion"\nnote "2024: Verstappen"\ntype "a guide"\n', 'note "2026: read on the page"\ndone "Read."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("who won"))
+    notes = brain._notes()
+    assert result.status == "done" and "2026: read on the page" in notes and "2024: Verstappen" not in notes, (result, notes)
+
+
+def test_going_in_circles_starts_the_conversation_over_with_what_is_known(live):
+    seen, state = live
+    state["replies"] = ['plan "find the champion"\nnote "site: wiki"\npress a\n'] + ['find "champion"\nscroll down\n'] * 3 + ['tick 1\ndone "Found it."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=9, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("who won"))
+    assert result.status == "done" and brain._ruts == 1, result
+    last = seen[-1]["messages"]
+    assert len(last) <= 3 and "led nowhere" in str(last) and "site: wiki" in str(last) and "find the champion" in str(last)

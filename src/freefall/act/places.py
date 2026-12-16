@@ -33,7 +33,7 @@ def _geocode(text: str, timeout: float = 2.0):
     if not got or got[0] is None:
         return None
     at = re.search(r"<([+-][\d.]+),([+-][\d.]+)>", str(got[0].location().description()))
-    return (float(at[1]), float(at[2]), str(got[0].locality() or "")) if at else None
+    return (float(at[1]), float(at[2]), str(got[0].locality() or ""), ", ".join(str(x) for x in (got[0].name(), got[0].administrativeArea(), got[0].country()) if x)) if at else None
 
 
 def _country() -> str:
@@ -43,14 +43,21 @@ def _country() -> str:
     return str(here.localizedStringForCountryCode_(here.countryCode()) or "") if here.countryCode() else ""
 
 
+LAST = ""  # the place the last search went to, in full
+
+
 def where(town: str, geocode=_geocode, country=_country) -> tuple[float, float] | None:
     """The town of that name in the user's own country, else the best known one."""
+    global LAST
+    LAST = ""
     try:
         home = country() if "," not in town else ""
         near = geocode(f"{town}, {home}") if home else None
         if near and near[2].casefold() == town.casefold():  # a town, not a hamlet or a street called Paris
+            LAST = near[3] if len(near) > 3 else ""
             return near[0], near[1]
         best = geocode(town)
+        LAST = best[3] if best and len(best) > 3 else ""
         return (best[0], best[1]) if best else None
     except Exception:
         return None

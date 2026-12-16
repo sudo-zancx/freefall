@@ -331,6 +331,11 @@ class Executor:
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
                     res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
+                    if res.error is None and name.lower().startswith("map:"):
+                        from . import places
+
+                        if places.LAST:
+                            res.note = f"Maps searched around {places.LAST}. If another town of that name is meant, add its country."
                     if res.error is None and (same := folders_called(name)):
                         res.note = f'Opened the app {name}. There is a folder of that name too: open "{same[0]}"'
                     if res.error is not None and (folders := folders_called(name)):
