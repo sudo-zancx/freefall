@@ -452,6 +452,10 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if named is not None:
             return named
 
+    if verb == "scroll" and (m3 := re.fullmatch(r"(down|up|left|right)\s+x\d+", rest.strip(), re.I)):
+        rest = m3.group(1)  # how the steps so far are told back; one at a time, then look
+    if verb == "click" and (m3 := re.fullmatch(r"(\d{3,})[\s,]+\1", rest.strip())) and int(m3.group(1)) % 50 and elements is not None and elements.get(int(m3.group(1))):
+        rest = "#" + m3.group(1)  # "click 274 274": the number of a control, not a place
     if verb == "focus" or (verb in {"press", "click", "type", "point"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
 

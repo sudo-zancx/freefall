@@ -94,3 +94,35 @@ def test_a_line_break_never_takes_the_words_after_it_along():
     evs = plan_events(line('type "' + text.replace("\n", "\\n") + '"'), None, HeldState())
     parts = [e.text for e in evs if e.kind == "unicode"]
     assert "".join(parts) == text and all(p == "\n" or "\n" not in p for p in parts)
+
+
+def test_money_is_read_with_ranges_and_cents():
+    from freefall.brain.loop import amounts
+
+    assert set(amounts("Price: ~£350-400, was £1,299.00 or $20")) == {"£350", "£400", "£1299", "$20"}
+
+
+def test_a_price_nobody_saw_is_found_in_what_was_written():
+    from types import SimpleNamespace
+
+    from freefall.brain.loop import Brain
+
+    b = SimpleNamespace(_amounts={"£298", "£249.99"}, transcript=[], task="headphones under 300 pounds", _wrote="A £298, B £250, C ~£350-400, all under £300")
+    assert Brain._unseen_amounts(b) == ["£350", "£400"]
+
+
+def test_scroll_as_the_history_tells_it_is_understood():
+    from freefall.commands import Command, parse_line
+
+    c = parse_line("scroll down x3", width=1000, height=1000)
+    assert isinstance(c, Command) and c.verb == "glide" and c.args["way"] == "down"
+
+
+def test_a_weekday_in_the_request_is_the_next_one():
+    import datetime
+
+    from freefall.brain.prompt import the_time
+
+    d = datetime.datetime.now() + datetime.timedelta(days=3)
+    assert f"{d:%A} is {d.day} {d:%B}, 3 days from now" in the_time(f"weather on {d:%A}")
+    assert "days from now" not in the_time("what is the weather")

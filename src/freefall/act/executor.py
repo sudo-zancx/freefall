@@ -30,9 +30,9 @@ class ExecResult:
     note: str = ""  # something worth knowing about a step that ran
 
 
-def maps_address(target: str) -> str | None:
+def maps_address(target: str, at: tuple[float, float] | None = None) -> str | None:
     """The Maps link for `directions: A to B` or `map: PLACE`, else None.
-    Built here, so nothing but Maps can be reached with it."""
+    Built here, so nothing but Maps can be reached with it. `at` is where the town it names is."""
     import re
     from urllib.parse import quote
 
@@ -45,16 +45,15 @@ def maps_address(target: str) -> str | None:
     m = re.fullmatch(r"\s*map:\s*(.+?)\s*", target, re.I)
     if not m:
         return None
-    from .places import IN_TOWN, where
+    from .places import IN_TOWN
 
     place = IN_TOWN.fullmatch(m.group(1))
-    at = where(place.group(2)) if place else None
-    if at:
+    if place and at:
         return f"maps://?q={quote(place.group(1), safe='')}&sll={at[0]:.4f},{at[1]:.4f}&z=13"
     return f"maps://?q={quote(m.group(1), safe='')}"
 
 
-def open_locally(target: str) -> str | None:
+def open_locally(target: str, at: tuple[float, float] | None = None) -> str | None:
     """Launch or bring forward an app by name, or open a folder. None on success."""
     import os
     import subprocess
@@ -68,8 +67,8 @@ def open_locally(target: str) -> str | None:
         if not os.path.isdir(path):
             return f"no such folder: {target}"
         argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
-    elif maps_address(target):
-        argv = ["/usr/bin/open", maps_address(target)]
+    elif address := maps_address(target, at):
+        argv = ["/usr/bin/open", address]
     elif target.startswith("-") or "/" in target or ":" in target:
         return "open takes an app name or a folder"
     else:
@@ -327,15 +326,19 @@ class Executor:
                 if res.error is None:
                     res.error = await asyncio.to_thread(self.local_elements.menu, f"Go > {place}")
             else:
-                res.error = await asyncio.to_thread(open_locally, name)
+                at = town = None
+                if name.lower().startswith("map:"):
+                    from . import places
+
+                    if town := places.IN_TOWN.fullmatch(name[4:]):
+                        at = await places.locate(town.group(2))
+                res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
                     res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
-                    if res.error is None and name.lower().startswith("map:"):
-                        from . import places
-
-                        if places.LAST:
-                            res.note = f"Maps searched around {places.LAST}. If another town of that name is meant, add its country."
+                    if res.error is None and town:
+                        res.note = (f"Maps searched around {places.LAST}. If another town of that name is meant, add its country." if at and places.LAST else "" if at else
+                                    f"Where {town.group(2)} is could not be found out: Maps searched around the user instead. Check the town of what it lists.")
                     if res.error is None and (same := folders_called(name)):
                         res.note = f'Opened the app {name}. There is a folder of that name too: open "{same[0]}"'
                     if res.error is not None and (folders := folders_called(name)):
@@ -495,7 +498,12 @@ class Executor:
             return res
         find = a["find"]
         try:
-            pane, goal, again, progress, bar = await asyncio.to_thread(self.local_elements.scroller, find, self._hand[:2])
+            until = self.clock.now() + (1.5 if find else 0)
+            while True:
+                pane, goal, again, progress, bar = await asyncio.to_thread(self.local_elements.scroller, find, self._hand[:2])
+                if goal is not None or self.clock.now() >= until:
+                    break
+                await asyncio.sleep(0.15)  # the step before may still be bringing it up
         except Exception:
             pane = goal = None
         if pane is None:

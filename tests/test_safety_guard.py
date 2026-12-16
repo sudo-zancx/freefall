@@ -161,3 +161,12 @@ def test_nothing_is_overwritten_or_saved_as_a_new_file_unasked(line, window, tas
 
 def test_a_document_this_very_reply_opened_is_not_saved_unasked_either():
     assert check("press cmd+s", answer="look yes", task="write a fan guide", window="Safari, Argos, then TextEdit")[0] == "deny"
+
+
+def test_the_least_a_cookie_notice_offers_counts_as_a_refusal():
+    from freefall.safety.guard import REFUSES
+
+    for name in ("Reject all cookies", "Decline optional cookies", "Accept only essential cookies", "Necessary cookies only", "Continue without accepting", "Allow required only"):
+        assert REFUSES.match(name), name
+    for name in ("Accept all cookies", "Allow recommended cookies only", "Accept", "Allow", "Accept necessary and optional cookies", "Allow only once"):
+        assert not REFUSES.match(name), name

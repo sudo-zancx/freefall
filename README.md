@@ -122,6 +122,16 @@ freefall run --voice-file hello.wav --provider gemini:gemini-3.1-flash-lite
 freefall replay runs/                                                  # timing table of the last run
 ```
 
+## Run it on your own model
+
+`freefall companion` works entirely with a model on your own machine or network: it sees the front window on every turn, takes spoken or typed requests, keeps a plan on long jobs across several apps, and looks at the result before it says it is done.
+
+```bash
+freefall companion --yes-live      # then Control-Shift-Space, or the menu bar icon
+```
+
+Setup, how it works, measured times and known limits: [VIDEO_INPUT.md](VIDEO_INPUT.md).
+
 ## Live mode (preview)
 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.

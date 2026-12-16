@@ -31,7 +31,10 @@ SPENDS = re.compile(
 # On a web page a link with one of these may do it rather than lead to it.
 HEAVY = re.compile(r"\b(delete|remove|erase|unsubscribe|cancel|log\s+out|sign\s+out|confirm|allow|authori[sz]e|accept|agree|send|post|publish|transfer)\b", re.I)
 # Saying no to a website's or app's request gives nothing away. (macOS's own prompts never get this far.)
-REFUSES = re.compile(r"^(don[\u2019']t\s+allow|deny|decline|reject(\s+all)?|not\s+now|no\s+thanks|never\s+for\s+this\s+website)$", re.I)
+REFUSES = re.compile(r"^(don[\u2019']t\s+allow|deny|decline|reject(\s+all)?|not\s+now|no\s+thanks|never\s+for\s+this\s+website|"
+                     r"(reject|decline|refuse)\s+(all\s+|optional\s+|additional\s+|non-essential\s+)?cookies|continue\s+without\s+accepting|"
+                     r"((accept|allow|use)\s+)?only\s+(strictly\s+)?(necessary|essential|required)(\s+cookies)?|"
+                     r"((accept|allow|use)\s+)?(strictly\s+)?(necessary|essential|required)(\s+cookies)?\s+only)$", re.I)
 SECRET = re.compile(r"\b(password|passcode|pin\s+code|credentials?|secret\s+key|api\s+key)\b", re.I)
 POWER = re.compile(r"\b(restart|shut\s+down|reboot)\b", re.I)
 # One press on a name rings that person.

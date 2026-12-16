@@ -608,3 +608,64 @@ def test_going_in_circles_starts_the_conversation_over_with_what_is_known(live):
     assert result.status == "done" and brain._ruts == 1, result
     last = seen[-1]["messages"]
     assert len(last) <= 3 and "led nowhere" in str(last) and "site: wiki" in str(last) and "find the champion" in str(last)
+
+
+def test_a_reply_ends_where_the_model_starts_writing_the_users_next_message(live):
+    seen, state = live
+    state["replies"] = ["press a\npress b<|im_end|>\n<|im_start|>user\npress c\nok\n", 'done "Pressed."\n']
+    brain, backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("press a and b"))
+    assert result.status == "done" and result.turns == 2, result
+    ran = " ".join(brain.confirmed)
+    assert "press a" in ran and "press b" in ran and "press c" not in ran, ran
+
+
+def test_no_click_at_a_place_in_a_window_that_was_only_just_opened(live):
+    seen, state = live
+    state["replies"] = ['open "~/Downloads"\nclick 500 500\npress a\n', 'done "There."\n']
+    brain, backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    asyncio.run(brain.run("open downloads"))
+    ran = " ".join(brain.confirmed)
+    assert "open" in ran and "click" not in ran, ran
+    assert "Look at the new one first" in str(seen[-1]["messages"][-1]["content"])
+
+
+def test_nothing_is_said_aloud_about_a_window_not_seen_yet(live):
+    seen, state = live
+    state["replies"] = ['say "One moment."\nopen "Weather"\nfind "Friday"\nsay "Friday is 15 degrees and sunny."\n', 'done "Friday is 10 degrees."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    asyncio.run(brain.run("weather on friday"))
+    assert "One moment." in brain.said and not any("sunny" in x for x in brain.said), brain.said
+    assert "Not said aloud" in str(seen[-1]["messages"][-1]["content"])
+
+
+def test_a_town_typed_into_maps_is_searched_in_that_town(live):
+    _seen, state = live
+    state["replies"] = ['open "Maps"\ntype "hotel in York"\npress return\n', 'done "Found."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    asyncio.run(brain.run("find a hotel in York"))
+    ran = " ".join(brain.confirmed)
+    assert 'open "map: hotel in York"' in ran and "type " not in ran, ran
+
+
+def test_the_same_words_said_twice_are_the_answer(live):
+    _seen, state = live
+    state["replies"] = ['press a\nsay "The newest file is b.txt"\n'] * 6
+    brain, _backend, _ = brain_on(video_provider(), max_turns=6, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("which file is newest"))
+    assert result.status == "done" and "b.txt" in result.summary and result.turns <= 5, result
+    assert brain.said.count("The newest file is b.txt") == 1
+
+
+def test_a_bare_done_before_anything_was_done_is_not_taken(live):
+    _seen, state = live
+    state["replies"] = ["done\n", "press a\n", 'done "Found it."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=5, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("find a hotel"))
+    assert result.status == "done" and result.summary == "Found it.", result

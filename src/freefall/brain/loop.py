@@ -19,6 +19,7 @@ from typing import Callable, TextIO, Protocol
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
+from ..act.places import IN_TOWN
 from ..clock import ActionTiming, SessionClock
 from ..capture.clip import sample_window
 from ..elements import FIELDS
@@ -82,6 +83,21 @@ class BrainConfig:
     # here with feedback to use `open "App"`, and the rest of that turn is
     # skipped: its typing would land in the target app instead.
     background: bool = False
+
+
+# Room for one long text in a reply of the companion. Runaway replies are cut by their steps.
+WRITE_TOKENS = 2500
+BROWSERS = re.compile(r"\b(safari|chrome|firefox|arc|edge|brave|opera|vivaldi|orion)\b", re.I)
+
+
+def amounts(text: str) -> dict[str, str]:
+    """Sums of money in `text`: the plain value, and how it was written."""
+    out = {}
+    for m in re.finditer(r"([£$€])\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(?:-|–|to)\s?[£$€]?(\d[\d,]*(?:\.\d+)?))?", text):
+        for n in (m.group(2), m.group(3)):
+            if n:
+                out[m.group(1) + f"{float(n.replace(',', '')):g}"] = m.group(1) + n.rstrip(",")
+    return out
 
 
 # Shortcuts the system handles, not the app in front (macOS names).
@@ -247,7 +263,6 @@ class Brain:
         self._tried_at: dict = {}
         self._acted_last = False  # the turn before ran steps
         self._searched = ""  # typed in a search field this turn
-        self._needs_picture: set[str] = set()  # apps whose list of controls is not enough to work from
         self._verbs_before: set = set()  # and which
         self._asked_look = False  # it wrote `inspect` for the whole view
         self.quiet_until = 0.0  # no reading ahead before this (monotonic)
@@ -267,6 +282,9 @@ class Brain:
         self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._held_done: str | None = None
         self._reviewed = False  # a long job is looked over once before it ends
+        self._amounts: set[str] = set()  # sums of money seen on screen during this task
+        self._wrote = ""  # what it typed during this task
+        self._amounts_asked = 0
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
@@ -332,6 +350,7 @@ class Brain:
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
         self._blind_dones, self._reviewed = 0, False
+        self._amounts, self._wrote, self._amounts_asked = set(), "", 0
         self.plan, self._afresh, self._ruts, self._written = [], False, 0, {}
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before, self._marked = {}, [], set()
@@ -565,13 +584,19 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
-            elif not self.confirmed and len(self.task) > 120 and not again:
+            elif not self.confirmed and (len(self.task) > 120 or not cmd.args["text"].strip() and not self.said and not self.cfg.dry_run and self.cfg.text_turns) and not again:
                 self.print("  done held: nothing has been done for this request")
                 self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
             elif (left := [x for x, ok in self.plan if not ok]) and not again:
                 self.print(f"  done held: {len(left)} step(s) of the plan open")
                 self.feedback.append("You wrote done, but your plan still has open: " + "; ".join(left[:6])
                                      + ". Do them, or tick what is done already; if one cannot be done, say so in done.")
+            elif not self.cfg.dry_run and self.cfg.text_turns and self._amounts_asked < 2 and (made_up := self._unseen_amounts()):
+                self._amounts_asked += 1
+                self._wrote = "" if self._amounts_asked > 1 else self._wrote
+                self.print(f"  done held: {', '.join(made_up)} was written but never seen")
+                self.feedback.append(f"You wrote {', '.join(made_up)}, but no page you read for this says so. Search the web for the real price of each now, in the currency of the request, and put that in its place. Only if a search shows none, take it out and say there that you did not find it. "
+                                     "Then check your picks against the limits in the request.")
             elif not self._reviewed and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15):
                 self._reviewed = True  # once, and only for long jobs: about a second against a wrong result
                 self.print("  done held: one look over the whole job")
@@ -614,6 +639,8 @@ class Brain:
         if self.overlay and cmd.verb in MUTATING:
             self.overlay.label("Working", self._doing(cmd))
         res = await self.executor.execute(cmd, frame)
+        if cmd.verb in ("type", "el_type") and res.error is None:
+            self._wrote += "\n" + cmd.args["text"]
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
@@ -770,6 +797,15 @@ class Brain:
             timing.extra["app_frame_seq"] = f.seq
 
     # ------------------------------------------------------------------- turn
+    def _unseen_amounts(self) -> list[str]:
+        """Sums of money it wrote into something that were nowhere on screen before."""
+        known = self._amounts | set(amounts(self.task + " " + " ".join(self.transcript)))
+        values = {k[1:] for k in known}  # "under 300 pounds" names no sign
+        values |= {f"{float(n.replace(',', '')):g}" for n in re.findall(r"\d[\d,]*(?:\.\d+)?", self.task)}
+        # 298 stands for 298.00 and for 297.99
+        near = {str(round(float(v))) for v in values}
+        return [shown for key, shown in amounts(self._wrote).items() if key not in known and key[1:] not in values and key[1:] not in near][:8]
+
     def _unseen_numbers(self, text: str) -> list[str]:
         """Numbers a done line claims that neither the task nor the controls
         and texts of this turn's window contain."""
@@ -898,6 +934,7 @@ class Brain:
         changed. The model's conversation still has the rest."""
         doc = getattr(table, "doc", None) or []
         before, at = self._pages
+        self._amounts |= set(amounts("\n".join(doc)))
         if not doc:
             return ""
         new = changes(before, doc) if before else None
@@ -1008,7 +1045,10 @@ class Brain:
             # No frame was seen to change in time. That can be a slow window, so compare what there is to read and see.
             same = self._shown is None or table is None or table.state_text(limit=200) + "\n" + table.page == self._shown.split("\n\n\n")[0]
             if same and not differs(glimpse, self._glimpse):
-                self.feedback.append("Nothing changed on screen after your last steps.")
+                opened = next((s for s in self.confirmed[self._told:] if s.startswith("open ")), "")
+                title = (frame.meta or {}).get("title") or ""
+                self.feedback.append("Nothing changed on screen after your last steps." + (
+                    f' If this is not what {opened.removesuffix(" (ok)")} should show, the window{" " + quote(title) if title else ""} in front covers it: close that one with press cmd+w, then open it again.' if opened else ""))
             self._quiet_after = False
         trouble = any(w in x for x in self.feedback for w in ("rejected", "failed", "Nothing changed", "same steps", "did not move", "blocked"))
         if not words_first and self._hears < len(self.transcript) or trouble and not getattr(table, "page", ""):
@@ -1020,12 +1060,6 @@ class Brain:
                 self._wants_look = True
         if turn > 1 and not words_first and {"glide", "scroll"} & self._verbs_before and not getattr(table, "page", ""):
             self._wants_look = True  # one scrolls to see: drawn content is in no list
-        app = frame.meta.get("focus")
-        if app and table is not None and not table.page:
-            if self._asked_look:
-                self._needs_picture.add(app)  # its list did not say enough: no more asking in this app
-            if turn > 1 and not words_first and app in self._needs_picture:
-                self._wants_look = True
         self._asked_look = False
         self._glimpse = glimpse
         look = not self._skip_pixels(frame, table)
@@ -1071,7 +1105,7 @@ class Brain:
                 self.guard.page = getattr(table, "page", "") or ""
                 self.guard.task, self.guard.window = " / ".join([self.task, *self.transcript[-2:]]) + self._before_that(), f"{frame.meta.get('focus') or ''}, {title}"
             if read and turn == 1 and not self.hints and not self.feedback:
-                context = f"The user says: {self.task}\n{the_time()}"  # everything else it has just read
+                context = f"The user says: {self.task}\n{the_time(self.task)}"  # everything else it has just read
         else:
             context = self._long_context(frame, turn, table, look, cursor_px)
         self.feedback = []
@@ -1133,7 +1167,7 @@ class Brain:
         # Reasoning effort stays what it was set to: another value is another prompt to a local
         # server, which then reads the whole conversation again (measured: 1.9 s for 2,300 tokens,
         # and it grows with every turn). The model thinks in `think` lines where it needs to.
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self.provider.stream(messages, images=images, max_tokens=max(self.cfg.max_tokens, WRITE_TOKENS) if self.cfg.text_turns else self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -1143,11 +1177,15 @@ class Brain:
         kept: list[str] = []  # the lines that ran
         looked: list[str] = []  # lookups of this reply: their results come with the next turn
         searching = False  # the line before typed something a return would look up
+        in_web = bool(getattr(self.table, "doc", None))  # in a document return only starts a line
+        unsaid: list[str] = []
+        elsewhere = ""  # the step of this reply that brought up a window not seen yet
         over: list[str] = []  # set once the reply ran past MAX_STEPS
+        ended = False  # it wrote past its own end
         done_taken_back: list[str] = []
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, same, last_raw, searching
+            nonlocal n_cmds, done_queued, same, last_raw, searching, in_web, elsewhere
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -1159,6 +1197,18 @@ class Brain:
                         # It went on working: the claim was wrong, and it knows.
                         done_taken_back.append(p.raw)
                     continue
+                if isinstance(p, Command) and self.cfg.text_turns and p.verb in ("type", "el_type") and not self.cfg.dry_run and (
+                        elsewhere.lower().startswith('open "map') or not elsewhere and (frame.meta or {}).get("focus") == "Maps") and IN_TOWN.fullmatch(p.args["text"].strip()):
+                    # Typed into Maps it would look around the user, whatever town it names.
+                    p = Command("open", {"text": f"map: {p.args['text'].strip()}"}, f'open "map: {p.args["text"].strip()}"', p.index)
+                if isinstance(p, Command) and self.cfg.text_turns and p.verb == "say" and len(p.args["text"]) > 12 and p.args["text"] in self.said:
+                    # Told a second time in the same words: that is the answer, not a word in between.
+                    p = Command("done", {"text": p.args["text"]}, f"done {quote(p.args['text'])}", p.index)
+                if isinstance(p, Command) and self.cfg.text_turns and p.verb == "open" and p.args["text"].strip().casefold() != str((frame.meta or {}).get("focus") or "").casefold():
+                    elsewhere = p.as_written
+                if isinstance(p, Command) and elsewhere and p.verb in ("click", "double", "drag"):
+                    # The place was read off the window before: there it would land, and bring that one back.
+                    p = Rejected(raw=p.raw, reason=f"that place is from the window you saw before {elsewhere}. Look at the new one first", index=p.index)
                 if isinstance(p, Command) and (why := self._blind(p)):
                     p = Rejected(raw=p.raw, reason=why, index=p.index)
                 if isinstance(p, Rejected):
@@ -1187,7 +1237,16 @@ class Brain:
                     continue
                 if p.verb == "find" or p.verb == "press" and {"return", "enter"} & set(p.args.get("keys") or ()) and searching:
                     looked.append(p.as_written[:60])
-                searching = p.verb in ("type", "el_type") and "\n" not in p.args["text"] and len(p.args["text"]) < 200 or p.verb == "wait" and searching
+                if p.verb == "open":
+                    in_web = bool(BROWSERS.search(p.args["text"]))
+                searching = (in_web or p.verb != "type") and p.verb in ("type", "el_type") and "\n" not in p.args["text"] and len(p.args["text"]) < 200 or p.verb == "wait" and searching
+                if self.cfg.text_turns and not self.cfg.dry_run and p.verb == "say" and (looked or elsewhere):
+                    # Out loud there is no taking it back: not before the window it talks about was seen.
+                    self.print(f"not said, not seen yet: {p.args['text'][:80]}")
+                    unsaid.append(p.raw)
+                    if len(unsaid) == 1:
+                        self.feedback.append(f"Not said aloud: {quote(p.args['text'][:80])}. You wrote it before seeing the window it is about. Say what the window shows now.")
+                    continue
                 same = same + 1 if p.raw == last_raw else 1
                 last_raw = p.raw
                 combo = p.verb == "press" and bool({"cmd", "ctrl"} & set(p.args.get("keys") or ()))
@@ -1220,7 +1279,7 @@ class Brain:
                 if p.verb == "el_type" and (p.args.get("element") or {}).get("role") == "AXSearchField":
                     self._searched = p.args["text"]
                     if frame.meta.get("focus") == "Maps" and re.search(r"\b(in|near)\b", self._searched, re.I):
-                        self.feedback.append(f'The search field of Maps looks around where the map is now. If these are in the wrong place: open "map: {self._searched}" goes there.')
+                        self.feedback.append(f'The search field of Maps looks around where the map is now. If these are in the wrong place: open "map: {self._searched}" goes there. Maps only knows places: for anything else open the app or site that has it.')
                 if self.guard is not None and p.verb in ("type", "el_type"):
                     self.guard.typed = p.args["text"]
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context))
@@ -1232,6 +1291,11 @@ class Brain:
         try:
             async for chunk in stream:
                 now = self.clock.now()
+                if self.cfg.text_turns and "<|im_" in (tail := parser.buffer + chunk):
+                    # Past its own end the model writes the next message too, the user's
+                    # included. None of that was said by anyone: the reply ends here.
+                    chunk = tail.split("<|im_", 1)[0].rstrip("` ")[len(parser.buffer):]
+                    ended = True
                 text_parts.append(chunk)
                 if self.killswitch.stopped or self.interrupted.is_set():
                     stopped = True
@@ -1244,9 +1308,9 @@ class Brain:
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
-                if over:
+                if over or ended:
                     break
-            else:
+            if not over and not stopped:
                 handle(parser.flush(), self.clock.now(), line_start)
             queue.put_nowait(None)
             await disp_task
@@ -1264,7 +1328,7 @@ class Brain:
             if replan_task:
                 replan_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if (stopped or over) and aclose:
+            if (stopped or over or ended) and aclose:
                 try:
                     await aclose()
                 except Exception:
