@@ -32,6 +32,13 @@ user       they are in the middle of telling or thinking, and may well go on by 
 
 Cutting in is worse than waiting a little longer."""
 
+SURE = """Look only at the newest words of the user, who is talking with Freefall, their companion on the Mac. Speech recognition may have cut one sentence into pieces: read them as one.
+
+Answer in this exact form: musing=yes|no request=yes|no
+
+musing: are they telling or thinking aloud: I was thinking, I could, I might, I should, I always, she said?
+request: do they want Freefall to do or find something now: an order, can you, let's, a yes to its offer, an answer to its question, a correction of its work?"""
+
 WHO = """Look only at the newest words of the user.
 
 Answer in this exact form: calling=yes|no telling=yes|no
@@ -85,15 +92,22 @@ class Conversation:
     def heard(self, text: str) -> None:
         self.pending.append(text)
 
+    @property
+    def words(self) -> str:
+        """What is pending, as one. The recogniser ends every piece with a full
+        stop, also in the middle of a sentence: between pieces it is a pause."""
+        *pieces, last = [x.strip() for x in self.pending] or [""]
+        return " … ".join([re.sub(r"(?<!\.)\.$", "", x) for x in pieces] + [last]).strip()
+
     def aside(self) -> None:
         """What is pending was for somebody else."""
-        words, self.pending = " ".join(self.pending), []
+        words, self.pending = self.words, []
         if words:
             self.add("User", words)
 
     def take(self) -> str:
         """What was said since the last answer, as one; it counts as answered now."""
-        words, self.pending = " ".join(self.pending).strip(), []
+        words, self.pending = self.words, []
         if words:
             self.add("User", words)
         return words
@@ -113,7 +127,7 @@ class Conversation:
         out = self.so_far()
         if task:
             out += f'\n(Freefall is busy with: "{task[:300]}". Orders that stop it, change it or add to it count as orders.)'
-        out += f"\nUser: {' '.join(self.pending)}"
+        out += f"\nUser: {self.words}"
         return out.strip() + (f"\n(silent for {quiet:.0f} seconds now)" if quiet >= 1.5 else "")
 
     async def _one(self, question: str, view: str, room: int) -> str:
@@ -130,6 +144,12 @@ class Conversation:
         """Do they want to hear something now, or would a good listener let them go on?
         A question of its own: asked together with the others it made those worse."""
         return "freefall" in (await self._one(TURN, self._view(quiet, ""), 4)).lower()
+
+    async def sure(self, task: str = "") -> bool:
+        """Asked before work starts, in the silence that is waited for anyway:
+        thinking aloud in pieces can sound like an order."""
+        k = dict(re.findall(r"(\w+)\s*=\s*(yes|no)", (await self._one(SURE, self._view(0.0, task), 14)).lower()))
+        return k.get("request") == "yes" and k.get("musing") == "no"
 
     async def to_me(self) -> bool:
         """A second look at words that seemed meant for another person: a story

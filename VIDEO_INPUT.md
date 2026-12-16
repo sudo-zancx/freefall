@@ -33,8 +33,10 @@ After each pause the model judges what the moment calls for (`brain/talk.py`, `c
 An unclear answer counts as wait. During a job, talk goes on beside the work and only an order reaches it.
 "Stop" works at once and needs no model.
 
-On 131 invented moments 126 were judged right and 2 of the others would have started something unasked
-(about 0.6 s each). Remarks that name other people are sometimes taken for talk to them, or the reverse.
+Before work starts a second question checks that it was an order and not thinking aloud, in the silence that
+is waited for anyway. On 152 invented moments, 53 of 54 orders were understood, and 1 of the 98 others would
+have started something ("Can you even open apps?"). Each question takes about 0.6 s. Remarks that name other
+people are sometimes taken for talk to them, or the reverse.
 
 ## How a turn works
 

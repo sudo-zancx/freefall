@@ -141,10 +141,12 @@ class Companion:
             return  # more will come, and then all of it counts
         if m.kind == DO:
             if not typed:
-                await ears.silence(SOON)
-            await self._do(typed)
-            return
-        words = " ".join(talk.pending)
+                sure, _ = await asyncio.gather(talk.sure(task), ears.silence(SOON))
+            if typed or sure:
+                await self._do(typed)
+                return
+            m.kind = TALK
+        words = talk.words
         picture, about = await self._look() if m.kind == LOOK else (None, "")
         if task:
             about += f'(You are working on this for them meanwhile: "{task[:300]}". It goes on by itself.)\n'

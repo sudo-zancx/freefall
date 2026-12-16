@@ -21,7 +21,7 @@ def mate(monkeypatch):
     monkeypatch.setattr(companion, "LONG", 0.8)
     monkeypatch.setattr(talk, "LONG", 0.8)
     monkeypatch.setattr(companion, "READING", 0.2)
-    st = SimpleNamespace(judge={}, turn="freefall", who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[])
+    st = SimpleNamespace(judge={}, turn="freefall", sure="musing=no request=yes", who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[])
 
     async def ask(messages, timeout=4.0, max_tokens=8, effort=""):
         system, user = messages[0]["content"], messages[1]["content"]
@@ -30,6 +30,8 @@ def mate(monkeypatch):
             return st.judge.get(newest, CHAT_)
         if system == talk.WHO:
             return st.who
+        if system == talk.SURE:
+            return st.sure
         if system == talk.TURN:
             return st.turn
         st.asked.append(user)
@@ -108,7 +110,7 @@ def test_a_thought_in_pieces_is_answered_once_and_whole(mate):
         speak(m, "and says we are moving.")
         await asyncio.sleep(0.4)
         assert mate.shown == ["Tell me more."] and not mate.ran
-        assert "So my boss comes in and says we are moving." in str(mate.asked[-1])
+        assert "So my boss comes in … and says we are moving." in str(mate.asked[-1])
 
     asyncio.run(go())
 
@@ -245,7 +247,7 @@ def test_a_cough_does_not_keep_him_from_answering(mate):
 
 def test_an_order_is_not_lost_when_more_is_said_as_the_screen_opens(mate):
     async def go():
-        mate.judge.update({"Open Notes.": ORDER, "Open Notes. The blue one.": ORDER})
+        mate.judge.update({"Open Notes.": ORDER, "Open Notes … The blue one.": ORDER})
         m = mate.make()
         here = m.here
 
@@ -258,7 +260,7 @@ def test_an_order_is_not_lost_when_more_is_said_as_the_screen_opens(mate):
         await asyncio.sleep(0.2)  # it is opening
         speak(m, "The blue one.")
         await asyncio.sleep(0.8)
-        assert [t for t, _b in mate.ran] == ["Open Notes. The blue one."]
+        assert [t for t, _b in mate.ran] == ["Open Notes … The blue one."]
 
     asyncio.run(go())
 
@@ -287,6 +289,19 @@ def test_a_story_about_somebody_is_answered_and_never_worked_on(mate):
         m = mate.make()
         speak(m, "She told me to open the window.")
         await asyncio.sleep(1.3)
+        assert mate.shown == ["Tell me more."] and not mate.ran
+
+    asyncio.run(go())
+
+
+def test_thinking_aloud_that_sounds_like_an_order_is_only_talked_about(mate):
+    async def go():
+        mate.judge["I was thinking maybe I could … Write down how I feel."] = ORDER
+        mate.sure = "musing=yes request=yes"
+        m = mate.make()
+        speak(m, "I was thinking maybe I could.")
+        speak(m, "Write down how I feel.")
+        await asyncio.sleep(0.4)
         assert mate.shown == ["Tell me more."] and not mate.ran
 
     asyncio.run(go())
