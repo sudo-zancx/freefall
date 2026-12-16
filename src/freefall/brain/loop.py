@@ -22,7 +22,7 @@ from ..act.executor import ExecResult, web_address, what_is_at
 from ..act.mapping import Mapping
 from ..act.places import IN_TOWN
 from ..clock import ActionTiming, SessionClock
-from ..capture.clip import differs, glimpse_of, sample_window
+from ..capture.clip import differs, glimpse_of, moved_on, sample_window
 from ..elements import FIELDS
 from ..commands import (
     MARK_VERBS,
@@ -304,6 +304,8 @@ class Brain:
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
+        self._outdated = ""  # the step of this reply that was aimed at a picture no longer true
+        self._view_moved = self._spot_moved = 0  # how often in a row a step was held for that
         self._last_word = False  # told to answer with what it has
         self._repeats = 0  # identical replies in a row after the first
         self._refusals = 0  # steps the user did not allow
@@ -507,6 +509,7 @@ class Brain:
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
+        self._outdated, self._view_moved, self._spot_moved = "", 0, 0
         self._backs = self._no_gain = self._back_turn = 0
         self._looks = 0
         self._page_read = self._recalled = self._claimed = False
@@ -861,7 +864,16 @@ class Brain:
             self.feedback.append("Not typed yet: you were writing this from memory, which ends long before today, and there may be something newer. Look it up first (open \"web: ...\"), "
                                  "note what it says, then come back here and write it as it is now.")
             return
-        res = await self.executor.execute(cmd, frame)
+        res = await self.executor.execute(cmd, frame) if self._still_true(cmd, frame) else None
+        if res is None or self._outdated:
+            self.confirmed.append(f"{cmd.as_written} (not done)")
+            self._batch_failed = self._wants_look = True
+            self.print("  not done: the window changed after the picture it was aimed at")
+            self.feedback.append(f"{cmd.as_written} did not run: the window changed while you were choosing it. Choose again from how it looks now.")
+            timing.extra["error"] = "outdated"
+            timing.dispatched_t = self.clock.now()
+            self._finish_timing(timing)
+            return
         if cmd.verb in ("type", "el_type") and res.error is None:
             self._wrote += "\n" + cmd.args["text"]
             if len(cmd.args["text"]) > 40 and not self.cfg.dry_run:
@@ -1417,6 +1429,8 @@ class Brain:
                     self._batch_failed = True
                     continue
                 cmd, timing, assessment = item
+                if self._outdated:
+                    continue  # what comes after a step that no longer fits was meant for the same old picture
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
                 await self._dispatch(cmd, timing, frame, assessment)
@@ -1428,6 +1442,7 @@ class Brain:
                     self._watchers.append(w)
 
         self._batch_failed = self._claimed = False
+        self._outdated = ""
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
@@ -1603,9 +1618,9 @@ class Brain:
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
-                if over or ended:
+                if over or ended or self._outdated:
                     break
-            if not over and not stopped:
+            if not over and not stopped and not self._outdated:
                 handle(parser.flush(), self.clock.now(), line_start)
             queue.put_nowait(None)
             await disp_task
@@ -1623,7 +1638,7 @@ class Brain:
             if replan_task:
                 replan_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if (stopped or over or ended) and aclose:
+            if (stopped or over or ended or self._outdated) and aclose:
                 try:
                     await aclose()
                 except Exception:
@@ -1650,7 +1665,7 @@ class Brain:
             self.feedback.append("You sent the very same steps twice without looking. Here is the picture: choose the next ones from what it shows.")
         self._steps_before = steps
         view = (reply, getattr(self.table, "title", ""), tuple(x for x in self._listed or () if not x.startswith(("slider ", "progressindicator ")) and not re.search(r"\d:\d\d", x)), hash("\n".join(self._pages[0])))
-        if over and (turns := getattr(self.provider, "_turns", None)) and turns[-1].get("role") == "assistant":
+        if (over or self._outdated) and (turns := getattr(self.provider, "_turns", None)) and turns[-1].get("role") == "assistant":
             # What ran, not the hundred lines after it: a model goes on the way it sees itself write.
             turns[-1] = {"role": "assistant", "content": "\n".join(kept)}
         self._tried[view] = self._tried.get(view, 0) + 1
@@ -1692,6 +1707,28 @@ class Brain:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task", "think"}
+
+    def _still_true(self, cmd: Command, frame: Frame | None) -> bool:
+        """Is the picture a step was aimed at still what is on screen? Asked again by the
+        executor when the pointer has arrived. Only for the first step of a reply: what the
+        later ones find is what the first one did. A window that moves by itself (a video, a
+        timer) would hold every step, so after two in a row only the spot itself counts."""
+        if cmd.verb not in ("click", "double", "drag") or frame is None or not self.cfg.text_turns or self.cfg.dry_run or self._turn_mutated:
+            return True
+        now = self.ring.newest()
+        if now is None or not moved_on(frame, now):
+            self._view_moved = self._spot_moved = 0
+            return True
+        spots = [(cmd.args[f"x{k}"], cmd.args[f"y{k}"]) for k in ("", 1, 2) if f"x{k}" in cmd.args]  # a drag has two ends
+        if any(moved_on(frame, now, at) for at in spots) and self._spot_moved < 4:
+            self._spot_moved += 1
+        elif self._view_moved < 2:
+            self._view_moved += 1
+        else:
+            self._spot_moved = 0
+            return True
+        self._outdated = cmd.as_written
+        return False
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not

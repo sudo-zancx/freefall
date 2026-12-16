@@ -111,6 +111,10 @@ def clip_from_frames(
     same = [f for f in frames if (f.width, f.height) == (newest.width, newest.height)][-count:]
     same = [same[0]] * (count - len(same)) + same
     size = _fit(newest.width, newest.height, edge)
+    # A model that reads video takes two frames as one picture. Two that differ come out as a
+    # blend nobody can read, so both frames of a pair show the later one (measured with Qwen4 35B
+    # on Basalt 0.7.3, text changing in every frame: the newest number right 13 of 14 times against 0).
+    same = [same[min(i | 1, len(same) - 1)] for i in range(len(same))]
     cache: dict[int, bytes] = {}
     jpegs = []
     for f in same:
@@ -132,6 +136,25 @@ def glimpse_of(frame: Frame) -> bytes:
         return im.convert("L").resize((32, 32)).tobytes()
     except Exception:
         return b""
+
+
+def moved_on(shown: Frame, now: Frame, at: tuple[float, float] | None = None, pixels: int = 60) -> bool:
+    """Is `now` another picture than `shown`? With `at` (pixels of `shown`), only around that spot.
+    Counted in full-size pixels, so one changed word is seen and a blinking caret is not."""
+    if now.seq <= shown.seq:
+        return False
+    a, b = shown.display, now.display
+    if (shown.width, shown.height) != (now.width, now.height) or a is not None and b is not None and (a.x, a.y) != (b.x, b.y):
+        return True  # another window, or the same one somewhere else
+    if now.jpeg == shown.jpeg:
+        return False
+    from PIL import Image, ImageChops
+
+    with Image.open(io.BytesIO(shown.jpeg)) as x, Image.open(io.BytesIO(now.jpeg)) as y:
+        d = ImageChops.difference(x.convert("L"), y.convert("L"))
+    if at is not None:
+        d = d.crop((int(at[0]) - 60, int(at[1]) - 30, int(at[0]) + 60, int(at[1]) + 30))
+    return sum(d.histogram()[25:]) >= pixels
 
 
 def differs(a: bytes, b: bytes, by: int = 10, cells: int = 4) -> bool:

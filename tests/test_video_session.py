@@ -98,7 +98,7 @@ def test_clip_is_scaled_padded_and_ends_on_the_newest_frame():
     inside = [Image.open(io.BytesIO(j)) for j in avi_frames(data)]
     assert [im.size for im in inside] == [(640, 360)] * 4
     reds = [im.getpixel((5, 5))[0] > 128 for im in inside]
-    assert reds == [True, True, True, False]  # oldest repeated at the front, newest last
+    assert reds == [True, True, False, False]  # read in pairs: each pair shows one moment, the last one the newest
 
 
 def test_clip_leaves_out_frames_of_another_size():

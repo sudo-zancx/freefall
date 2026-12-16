@@ -96,6 +96,7 @@ class LiveSession:
                                # decider has no opinion and only costs a second.
                                verify_done=False, early_done_threshold=None))
         brain.guard = guard
+        self.executor.still_true = brain._still_true
         brain.opening, brain.reopen = self._opening, self.fresh
         brain.overlay = self.executor.overlay = self.overlay
         own = {self.overlay._proc.pid} if getattr(self.overlay, "_proc", None) else set()

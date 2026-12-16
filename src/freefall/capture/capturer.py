@@ -69,6 +69,9 @@ class Capturer:
         t1 = time.monotonic()
         self.stats["grabs"] += 1
         self.stats["grab_ms"] = round((t1 - t0) * 1000, 1)
+        last = self.ring.newest()
+        if last is not None and last.display is not None and (last.display.x, last.display.y) != (display.x, display.y):
+            self.gate.last_thumb = None  # a window that only moved looks the same, but a click there would miss
         keep, changed, score = self.gate.check(img, t)
         if not keep:
             # The screen still matches the newest kept frame: record that so the

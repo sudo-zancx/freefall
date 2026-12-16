@@ -362,6 +362,7 @@ class Executor:
         self._hand = (0.0, 0.0, 0.0)  # where Freefall's pointer went last (global points), and when it got there
         self.overlay = None  # overlay.Overlay: shows each action where it happens
         self.shells = None  # act.shell.OwnShells, where Freefall may have terminal windows of its own
+        self.still_true = None  # (command, frame) -> bool: is the picture it was aimed at still on screen?
         self._pressed = ("", 0.0)  # the control pressed last, by name, and when
         self.local_open = False  # `open "App"` launches or activates the app
 
@@ -634,6 +635,9 @@ class Executor:
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
         except Exception as exc:
             res.error = str(exc)
+            return res
+        if self.live and self.still_true is not None and not await asyncio.to_thread(self.still_true, cmd, frame):
+            res.error = "the window changed before it was done"
             return res
         # With a pointer of its own on screen, a click borrows the user's for an instant.
         home = None
