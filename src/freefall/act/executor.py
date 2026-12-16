@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from ..clock import SessionClock
 from ..capture.focus import active_pid, keyboard_to
 from ..commands import ELEMENT_VERBS, Command, element_name, PACES
+from ..elements import FIELDS
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
@@ -56,8 +57,13 @@ def maps_address(target: str, at: tuple[float, float] | None = None) -> str | No
 
 def web_address(target: str) -> str | None:
     """The https address `open "github.com"` means, or None. Only plain web
-    addresses: no other scheme, no name or password in it, no bare machine name."""
+    addresses: no other scheme, no name or password in it, no bare machine name.
+    `open "web: words"` is a search."""
     t = target.strip()
+    if m := re.fullmatch(r"web:\s*(.{1,300})", t, re.I | re.S):
+        from urllib.parse import quote_plus
+
+        return "https://www.google.com/search?q=" + quote_plus(" ".join(m.group(1).split()))
     m = re.fullmatch(r"(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(/[^\s\\]*|\?[^\s\\]*)?", t, re.I)
     if not m or m.group(1).lower().endswith((".app", ".local", ".txt", ".pdf", ".md", ".sh", ".command")) and "://" not in t:
         return None
@@ -125,6 +131,28 @@ def pointer_position():
         return Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
     except Exception:
         return None
+
+
+def what_is_at(x: float, y: float) -> dict:
+    """What the app says is at a point: {"role", "title", "subrole"} of the thing
+    there, or of the nearest thing around it that has a name."""
+    from .ax import _attr, element_chain
+
+    chain = element_chain(x, y, depth=2)
+    if not chain:
+        return {}
+    try:
+        import ApplicationServices as AS
+
+        sub = str(_attr(AS, chain[0].ref, "AXSubrole") or "")
+    except Exception:
+        sub = ""
+    if sub in ("AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"):
+        return {"role": "AXButton", "subrole": sub, "title": {"AXCloseButton": "Close window", "AXMinimizeButton": "Minimize window"}.get(sub, "Zoom window")}
+    for el in chain:
+        if name := " ".join((el.title or el.description or el.value).split()):
+            return {"role": el.role, "subrole": sub if el is chain[0] else "", "title": name[:200]}
+    return {}
 
 
 def put_pointer(point) -> None:
@@ -288,6 +316,8 @@ class Executor:
                     res.injected = res.error is None
                     return res
                 found = await self.local_elements.resolve(element_name(el), cmd.verb, number=el.get("number", 0))
+                if isinstance(found, str) and cmd.verb == "el_press" and not el.get("number") and found.startswith("no such control"):
+                    return await self._press_seen(cmd, element_name(el), found, res)
                 if isinstance(found, str):
                     res.error = found
                     return res
@@ -298,6 +328,18 @@ class Executor:
             if self.live and behind > 0:
                 await asyncio.sleep(behind)
             why: str | None = "unsupported"
+            if self.live and cmd.verb == "el_type" and el.get("role") in {"AXSlider", "AXIncrementor"} and not self.killswitch.stopped:
+                await self._show(x, y, frame)
+                res.posted_t = self.clock.now()
+                res.error, res.note = await asyncio.to_thread(self.local_elements.set_to, n, cmd.args["text"])
+                if (part := getattr(self.local_elements, "track", None)) is not None and res.error is None and el["w"] > 3 * el["h"]:
+                    knob = el["h"]  # its middle runs from half a knob in to half a knob before the end
+                    spot = Command("click", {"x": round(el["x"] + knob / 2 + part * (el["w"] - knob)), "y": y, "button": "left", "count": 1}, cmd.raw, cmd.index)
+                    if (clicked := await self.execute(spot, frame)).error is None:
+                        await asyncio.sleep(0.15)
+                        res.note = await asyncio.to_thread(self.local_elements.level, n)
+                res.injected, res.command = res.error is None, cmd
+                return res
             if self.live and not self.killswitch.stopped:
                 at = await self._bring(n) if el.get("off") else None
                 if at is not None:
@@ -326,6 +368,9 @@ class Executor:
                 click = Command("click", {"x": x, "y": y, "button": "left", "count": 1}, cmd.raw, cmd.index)
                 res = await self.execute(click, frame)
             if cmd.verb == "el_type" and res.error is None:
+                if self.live and getattr(self.local_elements, "select_first", False):
+                    self.local_elements.select_first = False
+                    await self.execute(Command("press", {"keys": ["cmd", "a"]}, cmd.raw, cmd.index), frame)
                 typed = await self.execute(Command("type", {"text": cmd.args["text"]}, cmd.raw, cmd.index), frame)
                 res.events += typed.events
                 res.error, res.posted_t, res.injected = typed.error, typed.posted_t, typed.injected
@@ -417,6 +462,17 @@ class Executor:
             await asyncio.sleep(0.08)
             while time.monotonic() < end and not await asyncio.to_thread(self.local_elements.takes_typing):
                 await asyncio.sleep(0.03)
+        if cmd.verb == "type" and self.live and hasattr(self.local_elements, "takes_typing") and not await asyncio.to_thread(self.local_elements.takes_typing):
+            table = getattr(self.local_elements, "_table", None)
+            if getattr(table, "page", "") or hasattr(self.local_elements, "in_list") and await asyncio.to_thread(self.local_elements.in_list):
+                # In a list loose letters jump from row to row.
+                # On a web page loose letters are shortcuts of the site, or go nowhere.
+                fields = [element_name(el) for el in table.elements.values() if el.get("role") in FIELDS and element_name(el)]
+                res.error = ("no field here has the text cursor, so nothing was typed; name the field: "
+                             + (", ".join(f'type in "{f[:40]}" "..."' for f in fields[:4]) or "none is listed, so click it first"))
+                return res
+            res.note = (f'The app shows no text cursor where you typed "{cmd.args["text"][:40]}". Look whether it is there. '
+                        'If it is, good, do not type it again; if not, it went nowhere: put the cursor in the field first, with type in "Field" "text", a click or a double click.')
         meant = getattr(self.local_elements, "_pid", None)
         if self.live and meant and cmd.verb in {"type", "press", "hold"}:
             mine = await asyncio.to_thread(keyboard_to, meant)
@@ -503,6 +559,40 @@ class Executor:
             return
         gx, gy = Mapping.for_frame(frame).to_global(x, y)
         await self._reach(gx, gy)
+
+    async def _press_seen(self, cmd: Command, name: str, why: str, res: ExecResult) -> ExecResult:
+        """No list of the app names this, but it may be there to read: then it is clicked where it stands."""
+        from . import see_text
+
+        frame = self.local_elements._latest()
+        if frame is None or not frame.meta.get("focus_pid") or frame.meta.get("focus_pid") != getattr(self.local_elements, "_pid", None):
+            res.error = why
+            return res
+        lines = await asyncio.to_thread(see_text.read, frame.jpeg, frame.width, frame.height)
+        hits = see_text.match(lines, name)
+        if not any(see_text._plain(t) == see_text._plain(name) for t, _b in hits) and hasattr(self.local_elements, "menu_called"):
+            path, has = await asyncio.to_thread(self.local_elements.menu_called, name)
+            if path:
+                res.posted_t = self.clock.now()
+                res.error = await asyncio.to_thread(self.local_elements.menu, path)
+                res.injected, res.command = res.error is None, cmd
+                return res
+            if has and not hits:
+                res.error = has
+                return res
+        if len(hits) != 1:
+            grid = lambda b: f"{round((b[0] + b[2] / 2) * 1000 / frame.width)} {round((b[1] + b[3] / 2) * 1000 / frame.height)}"  # noqa: E731
+            of = see_text.match(lines, name.split(" of ", 1)[1]) if " of " in name else []
+            res.error = (f"{len(hits)} places in the window say that; click the one you mean: " + ", ".join(f"click {grid(b)}" for _t, b in hits[:5]) if hits
+                         else f"no such control; {of[0][0]!r} itself is there: press it, or click {grid(of[0][1])}" if of
+                         else "that is nowhere in the window, neither as a control nor to read. What can be read there: " + ", ".join(t[:40] for t, _b in lines[:30]) if lines else why)
+            return res
+        _text, (x, y, w, h) = hits[0]
+        click = Command("click", {"x": x + w // 2, "y": y + h // 2, "button": "left", "count": 1}, cmd.raw, cmd.index)
+        res = await self.execute(click, frame)
+        self._shortcut_t = time.monotonic()
+        res.command = cmd
+        return res
 
     async def _bring(self, n: int) -> tuple[float, float] | None:
         """Scroll a control into view like `scroll to`, and say where it is now."""

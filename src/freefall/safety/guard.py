@@ -36,6 +36,9 @@ REFUSES = re.compile(r"^(don[\u2019']t\s+allow|deny|decline|reject(\s+all)?|not\
                      r"((accept|allow|use)\s+)?only\s+(strictly\s+)?(necessary|essential|required)(\s+cookies)?|"
                      r"((accept|allow|use)\s+)?(strictly\s+)?(necessary|essential|required)(\s+cookies)?\s+only)$", re.I)
 SECRET = re.compile(r"\b(password|passcode|pin\s+code|credentials?|secret\s+key|api\s+key)\b", re.I)
+# Keys that end what runs, lock the screen or log out.
+ENDS = ({"cmd", "alt", "esc"}, {"cmd", "option", "esc"}, {"cmd", "shift", "q"}, {"cmd", "alt", "shift", "q"}, {"ctrl", "cmd", "q"})
+SAYS_ENDS = re.compile(r"\b(force|log\s*out|lock|sign\s+out|log\s+me\s+out)\b", re.I)
 POWER = re.compile(r"\b(restart|shut\s+down|reboot)\b", re.I)
 # One press on a name rings that person.
 PHONES = re.compile(r"^(phone|facetime)\b", re.I)
@@ -48,6 +51,10 @@ HUMAN = re.compile(r"\b(verify(ing)?\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+
                    r"confirm\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|re?captcha|hcaptcha|performing\s+security\s+verification|press\s+(and|&)\s+hold)\b", re.I)
 # The button that writes over a file that is there already.
 OVERWRITES = re.compile(r"^(replace|overwrite|write\s+over)(\s+(file|it|existing.*))?$", re.I)
+# The buttons of "Do you want to keep this document?" that lose it.
+DISCARDS = re.compile(r"^(delete|don[\u2019']?t\s+save|discard(\s+.*)?|close\s+without\s+saving|revert(\s+.*)?)$", re.I)
+UNSAVED = re.compile(r"\b(keep this new document|save the changes|save changes|unsaved|changes will be lost|want to keep|want to save)\b", re.I)
+SAYS_DISCARD = re.compile(r"\b(delet\w*|discard\w*|throw\w*|bin|trash|remov\w*|eras\w*|get rid|don[\u2019']?t (save|keep)|without saving|no need to (save|keep)|revert)\b", re.I)
 SAYS_OVERWRITE = re.compile(r"\b(replac\w*|overwrit\w*|write\s+over)\b", re.I)
 SAYS_SAVE = re.compile(r"\b(sav(e|es|ed|ing)|export|store|file|called|named?)\b", re.I)
 RULES = """You label one step that an assistant wants to take on its user's Mac. Answer with two words: KIND ASKED
@@ -124,7 +131,7 @@ def quits(cmd: Command) -> bool:
 def shuts(cmd: Command) -> bool:
     """Closes the window or tab in front, by shortcut or by its button."""
     if cmd.verb == "el_press":
-        return bool(re.search(r"(^|> ?)close (all\b|(tab|window)s?\b)", element_name(cmd.args.get("element") or {}).strip(), re.I))
+        return bool(re.search(r"(^|> ?)close (all\b|(tab|window)s?\b)|> ?close$", element_name(cmd.args.get("element") or {}).strip(), re.I))
     return cmd.verb == "press" and set(cmd.args.get("keys", ())) == {"cmd", "w"}
 
 
@@ -162,6 +169,7 @@ class SafetyGuard:
     def __init__(self, ask, printer=None, timeout_s: float = 4.0):
         self.selected = ""  # words the step before selected
         self.page = ""  # the text of the web page in front
+        self.texts = ""  # the texts of the window in front
         self.why = ""  # why the last step was blocked, when a rule did it
         self.ask = ask  # async (messages, timeout) -> the model's answer
         self.print = printer or (lambda text: None)
@@ -186,15 +194,23 @@ class SafetyGuard:
         """Return in a chat, mail or terminal window; any press in the Phone app."""
         if SHELLS.search(self.window) and cmd.verb == "press" and "cmd" not in cmd.args.get("keys", ()):
             return True  # every key counts in a terminal: up brings back an old command
-        if quits(cmd) or cmd.verb == "close" or shuts(cmd) or self.human_check(cmd) or self.overwrites(cmd) or self.new_file(cmd):
+        if self.ends(cmd) or quits(cmd) or cmd.verb == "close" or shuts(cmd) or self.human_check(cmd) or self.overwrites(cmd) or self.discards(cmd) or self.new_file(cmd):
             return True
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
                 and bool(SENDING_APPS.search(self.window)))
 
+    def ends(self, cmd: Command) -> bool:
+        return cmd.verb == "press" and {"esc" if k == "escape" else "alt" if k == "option" else k for k in cmd.args.get("keys", ())} in ENDS
+
     def overwrites(self, cmd: Command) -> bool:
         return cmd.verb == "el_press" and bool(OVERWRITES.match(element_name(cmd.args.get("element") or {}).strip()))
+
+    def discards(self, cmd: Command) -> bool:
+        """Would this lose unsaved work? "Don't Save" always does; a plain "Delete" where the window asks about keeping it."""
+        name = element_name(cmd.args.get("element") or {}).strip() if cmd.verb == "el_press" else ""
+        return bool(DISCARDS.match(name)) and (not re.match(r"(delete|revert)", name, re.I) or bool(UNSAVED.search(self.texts)))
 
     def new_file(self, cmd: Command) -> bool:
         """Would this save a document that has no file yet?"""
@@ -225,6 +241,8 @@ class SafetyGuard:
             return "this asks whether a person is there, which only the user may answer: use another site, or say that they have to do it"
         if self.overwrites(cmd) and not SAYS_OVERWRITE.search(self.task):
             return "this writes over something that is there already, and the user did not ask for that: cancel, or use another name"
+        if self.discards(cmd) and not SAYS_DISCARD.search(self.task):
+            return "this throws away something that was never saved, and the user did not ask for that: press Cancel and leave that window open"
         if self.new_file(cmd) and not SAYS_SAVE.search(self.task):
             return "the user did not ask for a file: leave the document open as it is"
         if cmd.verb in ("type", "el_type") and SECRET.search(step) or cmd.verb == "el_type" and "Secure" in str(el.get("subrole", "")):
@@ -233,6 +251,8 @@ class SafetyGuard:
             return "the terminal is the user's: it may be logged in to a server"
         if SHELLS.search(self.window) and (quits(cmd) or shuts(cmd)) or cmd.verb == "close" and SHELLS.search(cmd.args["text"]):
             return "closing the terminal would end what runs in it"
+        if self.ends(cmd) and not SAYS_ENDS.search(self.task):
+            return "these keys force apps to quit, lock the screen or log out, and nobody asked for that: a control in the window does what you mean"
         if quits(cmd) and self.window.split(",")[0].strip().casefold() in self.hosts:
             return "Freefall runs inside this app and would stop with it"
         if el and POWER.search(step) and not POWER.search(self.task):

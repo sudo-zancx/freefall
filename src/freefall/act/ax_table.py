@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 
 from ..commands import element_name
@@ -236,6 +237,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
     if not out:
         return None
     table = ElementTable(f"local-{frame.seq}", frame.seq, frame.width, frame.height, out, truncated=bool(queue))
+    table.name_by_label()
     table.late = True
     table.page, table.doc = page, doc
     title = _attr(AS, root, "AXTitle")
@@ -408,7 +410,7 @@ class LocalElements:
             if role is None:
                 return "stale_target: the control is gone"
             for now, then in ((title, el.get("title")), (label, el.get("label"))):
-                if then and not el.get("page") and isinstance(now, str) and " ".join(now.split())[:200] != then:
+                if then and not el.get("page") and not el.get("beside") and isinstance(now, str) and " ".join(now.split())[:200] != then:
                     return "stale_target: the control changed"
             if el.get("off"):
                 AS.AXUIElementPerformAction(elem, "AXScrollToVisible")
@@ -420,10 +422,13 @@ class LocalElements:
                     if not self._has_keyboard(AS, elem):
                         return "unsupported"
                 old = _attr(AS, elem, "AXValue")
-                if err == 0 and verb == "el_type" and el["role"] in ONE_LINE and isinstance(old, str) and old:
+                if verb == "el_type" and el["role"] in ONE_LINE and isinstance(old, str) and old:
                     # Typing replaces a one-line field, so a repeated step does no harm.
                     all_of_it = AS.AXValueCreate(AS.kAXValueCFRangeType, (0, len(old.encode("utf-16-le")) // 2))
                     AS.AXUIElementSetAttributeValue(elem, "AXSelectedTextRange", all_of_it)
+                    # Some apps take that and select nothing, and the new text would be added to the old.
+                    self.select_first = str(_attr(AS, elem, "AXSelectedText") or "") != old
+                return None if err == 0 or self._has_keyboard(AS, elem) else "unsupported"
             elif el["role"] == "AXRow" and (cell := _sidebar_cell(AS, elem)) is not None:
                 err = AS.AXUIElementPerformAction(cell, "AXOpen")
             elif el["role"] == "AXRow":
@@ -438,6 +443,58 @@ class LocalElements:
         except Exception:
             return "unsupported"
         return None if err == 0 else "unsupported"
+
+    def set_to(self, n: int, text: str) -> tuple[str | None, str | None]:
+        """Set a slider, stepper or dial to a number: (error, note). Directly where
+        it holds one, else a step at a time, the way its arrow keys would."""
+        import ApplicationServices as AS
+
+        elem, m = self.ref(n), re.search(r"-?\d+(?:\.\d+)?", text)
+        if elem is None or m is None:
+            return "a slider takes a number", None
+        want = float(m.group())
+
+        def now() -> float | None:
+            v = _attr(AS, elem, "AXValue")
+            if isinstance(v, (int, float)):
+                return float(v)
+            found = re.search(r"-?\d+(?:\.\d+)?", str(v or ""))
+            return float(found.group()) if found else None
+
+        if isinstance(_attr(AS, elem, "AXValue"), (int, float)):
+            top = _attr(AS, elem, "AXMaxValue")
+            if isinstance(top, (int, float)) and 0 < top <= 1 < want <= 100:
+                want = want / 100 * top  # 30 percent of a slider that runs from 0 to 1
+            AS.AXUIElementSetAttributeValue(elem, "AXValue", want)
+            time.sleep(0.05)
+        at, still = now(), 0
+        for _ in range(400):
+            if at is None or abs(at - want) < 1e-6 or still >= 3:
+                break
+            before = at
+            AS.AXUIElementPerformAction(elem, "AXIncrement" if at < want else "AXDecrement")
+            time.sleep(0.012)
+            at = now()
+            still = still + 1 if at == before else 0
+            if at is not None and (before - want) * (at - want) < 0:
+                break  # its steps are coarser than that: this is as near as it goes
+        low, top, says = _attr(AS, elem, "AXMinValue"), _attr(AS, elem, "AXMaxValue"), _attr(AS, elem, "AXValueDescription") or _attr(AS, elem, "AXValue")
+        self.track = None
+        if all(isinstance(v, (int, float)) for v in (low, top)) and top > low and at is not None:
+            if abs(at - want) > 0.01 * (top - low):  # its steps are coarse: the rest by a click on the track
+                self.track = min(1.0, max(0.0, (want - low) / (top - low)))
+            says = f"{round(100 * (at - low) / (top - low))} percent" if top <= 1 else f"{at:g}"
+        if (at is None or still >= 3) and self.track is None:
+            return f"it did not move; it is at {says}", None
+        return None, f"It is now at {says}."
+
+    def level(self, n: int) -> str | None:
+        import ApplicationServices as AS
+
+        at, low, top = (_attr(AS, self.ref(n), a) for a in ("AXValue", "AXMinValue", "AXMaxValue"))
+        if not all(isinstance(v, (int, float)) for v in (at, low, top)) or top <= low:
+            return None
+        return f"It is now at {round(100 * (at - low) / (top - low))} percent." if top <= 1 else f"It is now at {at:g}."
 
     def _latest(self) -> Frame | None:
         frames = self.ring.latest(1)
@@ -504,6 +561,7 @@ class LocalElements:
                 if table is not None:
                     self._table = table
                     hits = [number] if table.get(number) else table.find(name, verb)
+                    hits = table.own(hits) if verb == "el_press" else hits
                     if len(hits) == 1:
                         el = table.get(hits[0])
                         if el.get("enabled") is not False:
@@ -514,7 +572,7 @@ class LocalElements:
                         await asyncio.sleep(0.05)
                         continue
                     if hits:
-                        return f"{len(hits)} controls have that name"
+                        return f"{len(hits)} controls have that name. Say which by its number: {table.places(hits)}"
                     if not near:  # the window is there; give it a moment to finish, no more
                         deadline = min(deadline, time.monotonic() + 0.4)
                     near = table.near(name) or [element_name(e) for e in table.elements.values() if element_name(e)][:12]
@@ -627,6 +685,17 @@ class LocalElements:
             AS.AXUIElementSetMessagingTimeout(app, 0.1)
             e = _attr(AS, app, "AXFocusedUIElement")
             return e is not None and _attr(AS, e, "AXRole") in FIELDS
+        except Exception:
+            return False
+
+    def in_list(self) -> bool:
+        """The keyboard is in a list: letters there jump from row to row."""
+        try:
+            import ApplicationServices as AS
+
+            app = AS.AXUIElementCreateApplication(self._pid)
+            AS.AXUIElementSetMessagingTimeout(app, 0.1)
+            return _attr(AS, _attr(AS, app, "AXFocusedUIElement"), "AXRole") in ("AXOutline", "AXTable", "AXList", "AXRow", "AXBrowser")
         except Exception:
             return False
 
@@ -879,6 +948,32 @@ class LocalElements:
         if _attr(AS, node, "AXEnabled") is False:
             return "that menu item is disabled now"
         return None if AS.AXUIElementPerformAction(node, "AXPress") == 0 else "the menu item did not respond"
+
+    def menu_called(self, name: str) -> tuple[str, str]:
+        """For a name that is nowhere in the window: (path, "") of the one menu
+        command called that, or ("", what its menu has) for a menu's own name."""
+        try:
+            import ApplicationServices as AS
+        except Exception:
+            return "", ""
+        app = AS.AXUIElementCreateApplication(self._pid)
+        AS.AXUIElementSetMessagingTimeout(app, 0.3)
+        want, found = name.rstrip("….").strip().casefold(), []
+        if not want or re.match(r"(close|quit)\b", want):
+            return "", ""  # what these take away is to be named in full
+        for top in list(_attr(AS, _attr(AS, app, "AXMenuBar"), "AXChildren") or [])[1:]:  # not the Apple menu
+            title = str(_attr(AS, top, "AXTitle") or "")
+            items = [x for m in _attr(AS, top, "AXChildren") or [] for x in _attr(AS, m, "AXChildren") or []]
+            names = [str(_attr(AS, x, "AXTitle") or "") for x in items]
+            if title.casefold() == want:
+                return "", f'{title} is a menu of the menu bar; press "{title} > ..." with one of: {", ".join(n for n in names if n)[:400]}'
+            for x, n in zip(items, names):
+                if n.rstrip("….").strip().casefold() == want:
+                    found.append(f"{title} > {n}")
+                for m in _attr(AS, x, "AXChildren") or []:
+                    found += [f"{title} > {n} > {k}" for y in _attr(AS, m, "AXChildren") or []
+                              if (k := str(_attr(AS, y, "AXTitle") or "")).rstrip("….").strip().casefold() == want]
+        return (found[0], "") if len(found) == 1 else ("", "menu commands of that name: " + ", ".join(found[:5]) if found else "")
 
     async def typed(self, n: int, text: str, timeout: float = 0.5) -> None:
         """Wait until field `n` shows the typed text: key events are handled

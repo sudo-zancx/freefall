@@ -137,6 +137,31 @@ class ElementTable:
                     return i
         return None
 
+    def own(self, hits: list[int]) -> list[int]:
+        """Every row of a list has a "Play", and the window has one: said without
+        a row, it is the window's. `hits` as they are when that does not settle it."""
+        own = [n for n in hits if not self.elements[n].get("off") and self.row_of(n) is None] if len(hits) > 1 else []
+        return own if len(own) == 1 else hits
+
+    def places(self, hits: list[int]) -> str:
+        """Things of one name told apart by what and where they are."""
+        out = []
+        for n in hits[:6]:
+            x, y, w, h = self._box(n)
+            up, side = (y + h / 2) / max(1, self.height), (x + w / 2) / max(1, self.width)
+            at = " ".join(p for p in ("top" if up < 0.2 else "bottom" if up > 0.8 else "", "left" if side < 0.33 else "right" if side > 0.67 else "") if p) or "middle"
+            out.append(f"#{n} {element_role(self.elements[n])} at the {at}" + (" (scrolled out of view)" if self.elements[n].get("off") else ""))
+        return ", ".join(out)
+
+    def name_by_label(self) -> None:
+        """A slider or menu without a name of its own goes by the label beside it."""
+        for n, el in self.elements.items():
+            if el.get("role") in ("AXSlider", "AXIncrementor", "AXPopUpButton", "AXCheckBox") and not el.get("title") and not el.get("label") and not el.get("page"):
+                x = self._box(n)[0]
+                near = [i for i in self.beside(n) if self._box(i)[0] < x or el["role"] == "AXCheckBox"]
+                if near:
+                    el["title"], el["beside"] = self.text_of(near[0])[:60], True
+
     def _names_row(self, n: int) -> list[int]:
         """What control `n` can be told by: the app's own row, else the texts next to it.
         (Something that floats over a row, like a small player, is next to it too.)"""

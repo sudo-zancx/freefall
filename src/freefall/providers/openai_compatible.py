@@ -146,13 +146,24 @@ class OpenAICompatibleProvider:
             return None
         # The model keeps to the shape of its own earlier replies for a whole
         # conversation: opened with a one-line reply, it wrote one step a turn
-        # ever after (measured on 12 jobs, 69 turns). So it opens with steps
-        # that need no look in between written together.
-        base = [{"role": "user", "content": "An example, not the real screen. Task: Look up otters in the app Field Guide.\n"
-                                            'Front window: Field Guide, titled "Birds"\nsearchfield "Search"\nbutton "Filter"'},
-                {"role": "assistant", "content": 'type in "Search" "otters"\npress return\n'}]
+        # ever after (measured on 12 jobs, 69 turns). So it opens with what it
+        # should go on doing: a thought and steps, noticing that they did not
+        # work and why, an answer, and a bit of talk.
+        base = [{"role": r, "content": c} for r, c in (
+            ("user", 'An example, not the real screen. The user says: "Look up otters in the Field Guide."\n'
+                     'Front window: Field Guide, titled "Birds"\nsearchfield "Search"\nbutton "Filter"'),
+            ("assistant", 'think "Field Guide is open on birds. Its search field should find any animal."\ntype in "Search" "otters"\npress return\n'),
+            ("user", 'Steps ran: all ok\nFront window: Field Guide, titled "Birds"\nsearchfield "Search" = "otters"\nbutton "Filter"\ntext "No birds match otters"'),
+            ("assistant", 'think "The word went in, but it only looks through birds, so searching again would not help. The filter should change the kind of animal."\n'
+                          'press "Filter"\npress "Mammals"\n'),
+            ("user", 'Steps ran: all ok\nFront window: Field Guide, titled "Mammals"\nrow "Otter, up to 1.4 m, rivers and coasts"'),
+            ("assistant", 'done "Otters grow up to 1.4 metres and live along rivers and coasts."\n'),
+            ("user", 'Still the example. The user says: "I saw one once, up in Scotland."'),
+            ("assistant", 'done "Lucky you, most people only get the ripples. River or sea?"\n'),
+            ("user", "The example ends here, and none of it happened: no otters, no Field Guide, no Scotland. From now on it is the real screen and the real user."),
+            ("assistant", 'done ""\n'))]
         payload = self._base_payload(base[0], 1, stream=False)
-        payload["messages"] = [{"role": "system", "content": system}, base[0]]
+        payload["messages"] = [{"role": "system", "content": system}, *base[:-1]]
         started = time.monotonic()
         try:
             await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
@@ -211,9 +222,8 @@ class OpenAICompatibleProvider:
         self._observing = done
         started = time.monotonic()
         try:
-            await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload, base_url=self.base_url, timeout=20)
-        except Exception:
-            return False
+            if not await self._read(payload, 20):
+                return False
         finally:
             self._observing = None
             done.set_result(None)
@@ -224,6 +234,23 @@ class OpenAICompatibleProvider:
         self.observed += 1
         self.observe_ms = round((time.monotonic() - started) * 1000, 1)
         return True
+
+    _reading: asyncio.Task | None = None
+
+    async def _read(self, payload: dict, timeout: float | None = None) -> bool:
+        more = {} if timeout is None else {"timeout": timeout}
+        task = self._reading = asyncio.create_task(post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload, base_url=self.base_url, **more))
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()  # does nothing once it has ended; ends it when we are cancelled
+            self._reading = None
+        return not task.cancelled() and task.exception() is None
+
+    def drop_ahead(self) -> None:
+        """Stop reading: something that cannot wait comes first."""
+        if self._reading is not None:
+            self._reading.cancel()
 
     def forget_ahead(self) -> None:
         self._pending, self._pending_seq = [], 0
@@ -250,11 +277,8 @@ class OpenAICompatibleProvider:
         self._observing = done
         started = time.monotonic()
         try:
-            await post_json(f"{self.base_url}/chat/completions", headers=self.headers(), payload=payload,
-                            base_url=self.base_url)
-        except Exception:
-            return False  # reading ahead is best effort; the turn reads the clip itself
-        else:
+            if not await self._read(payload):
+                return False  # reading ahead is best effort; the turn reads the clip itself
             self._pending.append(part)
             self._pending_seq = screen[-1].seq
             self._pending_glimpse = clips.glimpse_of(screen[-1])

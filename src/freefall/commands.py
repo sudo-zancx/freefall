@@ -185,7 +185,9 @@ def _clean(line: str) -> str:
     s = s.rstrip("`").strip()
     # click(10, 20) / click 10,20 -> click 10 20
     s = re.sub(r"^([A-Za-z_]+)\((.*)\)\s*;?$", r"\1 \2", s)
-    return s
+    s = re.sub(r"^(type\s+(?:in|into)|set|focus)\s+(?:[a-z]+\s+)?(#\d{1,6})(?=\s|$)", r'\1 "\2"', s)
+    # set "Volume" 30: what `type in` does for a field, for a slider or dial
+    return re.sub(r'^set\s+("[^"]{1,120}")\s+(?:to\s+)?"?(-?\d+(?:\.\d+)?)\s*%?"?\s*$', r'type in \1 "\2"', s)
 
 
 def _nums(tokens: list[str], n: int) -> list[int] | None:
@@ -312,7 +314,7 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
         if verb != "type" or not _NAMED_TYPE.match(rest):
             return None
         elements = _NothingYet()  # `type in "Search" "tea"` before any list: the field is looked up when its turn comes
-    rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|searchfield|textarea|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
+    rest = re.sub(r'^(in\s+|into\s+)?[a-z]{3,20}\s+(?=["#]\S)', r"\1", rest)  # the list's own wording
     if verb != "type":
         rest = re.sub(r'^"([^"]{1,90})"\s+(?:of|in|for)\s+(?:row\s+)?"([^"]{1,100})"\s*$', r'"\1 of \2"', rest)  # the button of that row
     if verb == "type":
@@ -335,6 +337,8 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     hits = [int(by_id.group(1))] if by_id else [] if menu else elements.find(name, kind)
     if len(hits) > 1 and kind == "el_press" and (mine := getattr(elements, "in_row", lambda *a: None)(name, kind, getattr(elements, "chosen", ""))):
         hits = [mine]  # it has just gone to that row
+    if kind == "el_press" and hasattr(elements, "own"):
+        hits = elements.own(hits)
     if len(hits) == 1 and kind == "el_press" and (elements.get(hits[0]) or {}).get("role") == "AXRow":
         elements.chosen = " ".join(name.replace("\ufffc", " ").split())
     if len(hits) == 1:
@@ -350,7 +354,10 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
             got.source = raw
         return got
     if hits:
-        of = [w for w in (elements.whose(h) for h in hits[:8]) if w] if hasattr(elements, "whose") else []
+        rows = all(elements.row_of(h) is not None for h in hits) if hasattr(elements, "row_of") else True
+        of = [w for w in (elements.whose(h) for h in hits[:8]) if w] if hasattr(elements, "whose") and rows else []
+        if not of and hasattr(elements, "places"):
+            return Rejected(raw=raw, reason=f"{len(hits)} elements are called {quote(name)}. Say which by its number: {elements.places(hits)}", index=index)
         how = f'say which: press {quote(name)} of {quote(of[0])}' + (f" (there is one of: {', '.join(map(quote, of[1:]))})" if of[1:] else "") if of else "use #N from the list"
         return Rejected(raw=raw, reason=f"{len(hits)} elements are called {quote(name)}: {how}", index=index)
     if not getattr(elements, "late", False):

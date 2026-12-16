@@ -3,6 +3,8 @@ import asyncio
 
 import pytest
 
+from freefall.commands import Command
+
 from freefall.commands import parse_line
 from freefall.elements import ElementTable
 from freefall.safety.gate import SafetyGate
@@ -170,3 +172,31 @@ def test_the_least_a_cookie_notice_offers_counts_as_a_refusal():
         assert REFUSES.match(name), name
     for name in ("Accept all cookies", "Allow recommended cookies only", "Accept", "Allow", "Accept necessary and optional cookies", "Allow only once"):
         assert not REFUSES.match(name), name
+
+
+def test_unsaved_work_is_never_thrown_away_unasked_not_even_by_a_click():
+    """It once closed two untitled documents that were in its way and pressed Delete."""
+    from freefall.safety.guard import SafetyGuard
+
+    press = lambda name: Command("el_press", {"el": 1, "element": {"role": "AXButton", "title": name}}, f'press "{name}"', 0)  # noqa: E731
+    g = SafetyGuard(None)
+    g.task, g.window, g.texts = "open Freeform and make a board", "TextEdit, Untitled 3", 'text "Do you want to keep this new document \u201cUntitled 3\u201d?"'
+    for name in ("Delete", "Don\u2019t Save", "Discard Changes"):
+        assert g.sends(press(name)) and "never saved" in g._never(press(name), ""), name
+    assert not g._never(press("Cancel"), "")
+    g.task = "close that and don't save it"
+    assert not g._never(press("Delete"), "")
+    g.task, g.texts = "delete the second row", 'row "Milk"'
+    assert not g._never(press("Delete"), "")
+
+
+def test_keys_that_end_everything_are_never_a_guess():
+    from freefall.safety.guard import SafetyGuard
+
+    g = SafetyGuard(None)
+    g.task, g.window = "pause it", "Music, Music"
+    for keys in (["cmd", "alt", "esc"], ["cmd", "shift", "q"], ["ctrl", "cmd", "q"]):
+        c = Command("press", {"keys": keys}, "press " + "+".join(keys), 0)
+        assert g.sends(c) and g._never(c, ""), keys
+    g.task = "force quit the frozen app"
+    assert not g._never(Command("press", {"keys": ["cmd", "alt", "esc"]}, "x", 0), "")

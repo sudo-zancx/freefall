@@ -120,15 +120,20 @@ class Companion:
     _session = None
 
     def _think(self, typed: bool = False) -> None:
-        if self._mind is not None:
-            self._mind.cancel()  # about words that are no longer the newest
-        self._mind = asyncio.create_task(self._answer(typed))
+        before = self._mind
+        if before is not None:
+            before.cancel()  # about words that are no longer the newest
+        self._mind = asyncio.create_task(self._answer(typed, before))
         self._mind.add_done_callback(lambda t: t.cancelled() or t.exception() is None or self.out(f"talk failed: {type(t.exception()).__name__}: {t.exception()}"))
 
-    async def _answer(self, typed: bool) -> None:
+    async def _answer(self, typed: bool, before: asyncio.Task | None = None) -> None:
+        if before is not None and not before.done():
+            await asyncio.wait({before})  # one thought at a time: it lets go of the screen first
         talk, ears = self.talk, self.ears
+        hush = getattr(getattr(self._session, "brain", None), "hush", None)
+        if hush:
+            hush()  # working out what they mean comes before reading what is on screen
         task = self.doing if self.working else ""
-        unsure = ""
         m = await talk.judge(0.0, task, typed)
         if m.kind == WAIT:
             await ears.silence(LONG)  # with the silence known, is it still that?
@@ -140,29 +145,50 @@ class Companion:
             m.kind = TALK  # in doubt whether it was for him: words, never work
         if m.kind == WAIT:
             return  # more will come, and then all of it counts
-        if m.kind == DO:
+        if self.working and m.kind != DO:
+            answer = await self._beside(task, m.kind == LOOK)
+        elif m.kind == DO:
             if not typed:
-                sure, _ = await asyncio.gather(talk.sure(task), ears.silence(SOON))
-            if typed or sure:
-                await self._do(typed)
-                return
-            m.kind = TALK
-            unsure = "(They may have meant this as an order. If it was one, say in a few words what you would do and ask whether to go ahead.)\n"
-        words = talk.words
-        picture, about = await self._look() if m.kind == LOOK else (None, "")
-        about += unsure
-        if task:
-            about += f'(You are working on this for them meanwhile: "{task[:300]}". It goes on by itself.)\n'
-        if typed:
-            answer = await talk.reply(words, picture, about)
+                await ears.silence(SOON)
+            await self._do(typed)
+            return
         else:
-            turn, answer = await asyncio.gather(talk.my_turn(ears.quiet), talk.reply(words, picture, about))
+            # The same mind that works also talks: it sees the screen, knows what was
+            # said and done, and may find that this was an order after all.
+            s = self._session = await self.here()
+            if s is None:
+                answer = await talk.reply(talk.words)
+            else:
+                await self.ready(s)
+                r = await s.run(talk.words, self._before(), order=False)
+                if r.status == "act":
+                    if not typed:
+                        await ears.silence(SOON)
+                    await self._do(typed)
+                    return
+                answer = "" if r.summary == "done" or r.status not in ("done", "asked") else r.summary
+        if not typed:
+            turn = bool(answer) and (ears.quiet >= LONG or await talk.my_turn(ears.quiet))
             await ears.silence(SOON if turn else LONG)
         # From here to the end nothing waits: no new words can come in between.
+        said = talk.take()
         if answer:
-            talk.take()
             talk.add("Freefall", answer)
             self.show(answer)
+        if not self.working and self._session is not None:
+            self._told = time.monotonic()  # it was the working mind that answered: it knows
+        if not self.working and self._session is not None and said:
+            self._session.watch(True)
+
+    async def _beside(self, task: str, look: bool) -> str:
+        """A word while the work goes on."""
+        picture, about = await self._look() if look else (None, "")
+        about += f'(You are working on this for them meanwhile: "{task[:300]}". It goes on by itself.)\n'
+        return await self.talk.reply(self.talk.words, picture, about)
+
+    def _before(self) -> list[str]:
+        """The conversation since the mind that works was last told."""
+        return [f"{who}: {text}" for t, who, text in self.talk.lines if t > self._told][-16:]
 
     async def _look(self) -> tuple[dict | None, str]:
         s = self._session = await self.here()
@@ -179,14 +205,13 @@ class Companion:
         s = self._session = await self.here()
         # Taken only now: new words during the waits above cancel this, and then
         # the order must still be there to be judged with them.
-        offer = self.talk.offer()
+        offer, before = self.talk.offer(), self._before()
         words = self.talk.take()
         if s is None:
             self.talk.add("Freefall", "(That did not work just then: the screen was asleep or locked. It may be on again by now.)")
             return
         # A bare "yes, do that" means nothing without what it answers.
         self.doing = words + (f' (you had just said to them: "{offer[:400]}")' if offer else "")
-        before = [f"{who}: {text}" for t, who, text in self.talk.lines[:-1] if t > self._told][-16:]
         self._told = time.monotonic()
         self.job = asyncio.create_task(self._work(s, self.doing, before))
 

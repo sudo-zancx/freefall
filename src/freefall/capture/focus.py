@@ -104,7 +104,10 @@ def front_window(display: DisplayGeometry) -> tuple | None:
         active = active_pid()
         order = sorted(windows or [], key=lambda w: w.get("kCGWindowOwnerPID") != active)  # stable: front to back
         for w in order:
-            if w.get("kCGWindowLayer") != 0 or w.get("kCGWindowOwnerPID") == os.getpid():
+            # 8 is where macOS puts a dialog its app waits for (a welcome, "What's new"): the app
+            # shows nothing else until it is answered, so that is what is in front.
+            dialog = w.get("kCGWindowLayer") == 8 and w.get("kCGWindowOwnerPID") == active
+            if not dialog and w.get("kCGWindowLayer") != 0 or w.get("kCGWindowOwnerPID") == os.getpid():
                 continue
             if float(w.get("kCGWindowAlpha", 1.0)) <= 0.05:
                 continue

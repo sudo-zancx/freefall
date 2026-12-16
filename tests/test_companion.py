@@ -21,7 +21,7 @@ def mate(monkeypatch):
     monkeypatch.setattr(companion, "LONG", 0.8)
     monkeypatch.setattr(talk, "LONG", 0.8)
     monkeypatch.setattr(companion, "READING", 0.2)
-    st = SimpleNamespace(judge={}, turn="freefall", sure="musing=no request=yes", who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[])
+    st = SimpleNamespace(judge={}, turn="freefall", act=False, who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[])
 
     async def ask(messages, timeout=4.0, max_tokens=8, effort=""):
         system, user = messages[0]["content"], messages[1]["content"]
@@ -30,8 +30,6 @@ def mate(monkeypatch):
             return st.judge.get(newest, CHAT_)
         if system == talk.WHO:
             return st.who
-        if system == talk.SURE:
-            return st.sure
         if system == talk.TURN:
             return st.turn
         st.asked.append(user)
@@ -52,11 +50,14 @@ def mate(monkeypatch):
         async def glance(self):
             return {"type": "image_url"}, "a window\n"
 
-        async def run(self, task, before=None):
+        async def run(self, task, before=None, order=True):
+            if order is False:  # talk: nothing may move, and it can find that it was an order
+                st.asked.append(task)
+                return SimpleNamespace(status="act" if st.act else "done", summary="" if st.act else st.answer)
             st.ran.append((task, before))
             if st.hold:
                 await st.hold.wait()
-            return SimpleNamespace(summary="It is open.")
+            return SimpleNamespace(status="done", summary="It is open.")
 
     s = Session()
 
@@ -86,7 +87,6 @@ def test_talk_gets_words_back_and_never_touches_the_mac(mate):
         speak(m, "I keep opening Safari and wasting hours.")
         await asyncio.sleep(0.3)
         assert mate.shown == ["Tell me more."] and not mate.ran
-        assert "may have meant this as an order" not in str(mate.asked)
 
     asyncio.run(go())
 
@@ -158,7 +158,7 @@ def test_an_order_is_done_and_a_yes_carries_the_offer(mate):
         await asyncio.sleep(0.3)
         (task, before), = mate.ran
         assert task.startswith("Yeah go on.") and "Shall I check the weather?" in task
-        assert "User: I might go to York." in before
+        assert mate.asked == ["I might go to York."]  # the same mind heard that before
 
     asyncio.run(go())
 
@@ -295,15 +295,12 @@ def test_a_story_about_somebody_is_answered_and_never_worked_on(mate):
     asyncio.run(go())
 
 
-def test_thinking_aloud_that_sounds_like_an_order_is_only_talked_about(mate):
+def test_an_order_taken_for_talk_is_done_after_all(mate):
     async def go():
-        mate.judge["I was thinking maybe I could … Write down how I feel."] = ORDER
-        mate.sure = "musing=yes request=yes"
+        mate.act = True
         m = mate.make()
-        speak(m, "I was thinking maybe I could.")
-        speak(m, "Write down how I feel.")
+        speak(m, "Play a song from my favourites.")
         await asyncio.sleep(0.4)
-        assert mate.shown == ["Tell me more."] and not mate.ran
-        assert "may have meant this as an order" in str(mate.asked[-1])
+        assert [t for t, _b in mate.ran] == ["Play a song from my favourites."] and not mate.shown
 
     asyncio.run(go())

@@ -19,7 +19,7 @@ FORGET_TOKENS = 30_000  # a conversation longer than this starts over before the
 CALL_HINT = ("You are on a call: the user speaks and their words reach you as text, "
              "sometimes misheard: a word that makes no sense here is one that sounds like it (\"quit the fine dog\" is \"quit the Finder\"). "
              "After (or: ...) stands what else a short one may have been: take the one that makes sense with what is on screen and what they said before. "
-             "Only what sounds like an order is passed on to you. Should it turn out that they are just talking, answer them in done and touch nothing. "
+             ""
              "They hear nothing: they watch what you do and read what you write.")
 
 
@@ -89,7 +89,7 @@ class LiveSession:
             elements=self.executor.local_elements,
             config=BrainConfig(max_turns=0, max_seconds=0, max_tokens=cfg.max_tokens, frames_per_turn=cfg.frames_per_turn,
                                app_response_timeout_s=min(cfg.app_response_timeout_s, 0.8), coordinate_space=cfg.coordinate_space,
-                               dry_run=False, done_needs_look=True, text_turns=True, settle_quiet_s=0.12, settle_most_s=0.45,
+                               dry_run=False, done_needs_look=True, text_turns=True, read_ahead=True, settle_quiet_s=0.12, settle_most_s=0.45,
                                # The model itself looks at the result before it says done; the local
                                # decider has no opinion and only costs a second.
                                verify_done=False, early_done_threshold=None))
@@ -170,8 +170,11 @@ class LiveSession:
         return self.provider._screen_part([f]), (f"On their screen now (the picture): {f.meta.get('focus') or 'an app'}" + (f", titled {quote(title)}" if title else "")
                                                  + (f". What it says:\n{words}" if words else "") + "\n\n")
 
-    async def run(self, text: str, before: list[str] | None = None) -> RunResult:
-        """`before`: the conversation that led to this, as background."""
+    async def run(self, text: str, before: list[str] | None = None, order: bool | None = True) -> RunResult:
+        """`before`: the conversation that led to this, as background. `order`: what
+        a quick judgment took the words for. False: talk. Then nothing shows on
+        screen and nothing on the Mac moves; the answer is in the result, and
+        status "act" means that Freefall, asked twice, sees an order in it."""
         brain, overlay = self.brain, self.overlay
         if self._watch is not None:  # one reader at a time; what it has read stays read
             while brain._reading and not self._watch.done():
@@ -182,12 +185,14 @@ class LiveSession:
         tele = self._telemetry()
         brain.telemetry = tele
         brain.begin()
+        brain.order = order
         brain.hints = self._opening()
         if before:
-            brain.hints.append("You were talking before this. It explains what they mean; only the task itself is to be done:\n" + "\n".join(x[:400] for x in before))
+            brain.hints.append("What was said before:\n" + "\n".join(x[:400] for x in before))
         overlay.on_stop = self.stop
-        overlay.clear()
-        overlay.label("Thinking")
+        if order is not False:
+            overlay.clear()
+            overlay.label("Thinking")
         brain.print(f"task: {text}")
         result = RunResult("error")
         try:
@@ -199,9 +204,12 @@ class LiveSession:
             if brain.tasks.active() is not None:
                 brain.tasks.done(brain.tasks.active().id)
             tele.close()
-        if result.status in ("done", "asked"):
+        if order is False:
+            pass  # the companion shows it when they have stopped speaking
+        elif result.status in ("done", "asked"):
             overlay.done()
-            if result.summary and result.summary != "done":
+            just_said = brain.said[-1] if brain.said and not brain._kept_say else ""
+            if result.summary and result.summary not in ("done", just_said):
                 overlay.say(result.summary)
         else:
             overlay.error("Stopped" if result.status == "stopped" else "Couldn't finish")

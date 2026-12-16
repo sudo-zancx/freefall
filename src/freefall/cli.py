@@ -834,12 +834,17 @@ async def _companion(args, cfg: Config) -> int:
 
     def heard(text: str) -> None:
         if live is not None and live.brain is not None:
-            live.brain.quiet_until = time.monotonic() + 1.0
+            live.brain.hush(1.0)
         if mate.hears(text) and overlay.on_stop:
             overlay.on_stop()
 
     overlay = Overlay(on_task=put, on_gone=lambda: put(None), on_said=lambda text: put(Said(text)), on_call=lambda on: put(bool(on)))
-    overlay.on_voice = lambda on: loop.call_soon_threadsafe(mate.ears.voice, on)
+    def voice(on: bool) -> None:
+        if on and live is not None and live.brain is not None:
+            live.brain.hush(3.0)
+        mate.ears.voice(on)
+
+    overlay.on_voice = lambda on: loop.call_soon_threadsafe(voice, on)
     overlay.on_hearing = lambda text: loop.call_soon_threadsafe(heard, text)
     if not overlay.running:
         print("the panel needs the Mac client: run app/scripts/bundle.sh first")
