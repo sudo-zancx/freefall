@@ -21,7 +21,7 @@ from ..act.executor import ExecResult, web_address
 from ..act.mapping import Mapping
 from ..act.places import IN_TOWN
 from ..clock import ActionTiming, SessionClock
-from ..capture.clip import sample_window
+from ..capture.clip import differs, glimpse_of, sample_window
 from ..elements import FIELDS
 from ..commands import (
     MARK_VERBS,
@@ -42,6 +42,8 @@ from .prompt import NATIVE_PROMPT, build_context, native_context, system_prompt,
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
+OUTCOME_S = 1.2  # an action this old has shown its effect, or the window is loading
+MAX_FINDS = 3  # word searches in one reply before it has to look at what they found
 MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop writes hundreds
 
 from ..act.webpage import changes, open_choices  # noqa: E402
@@ -184,25 +186,6 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
-def glimpse_of(frame: Frame) -> bytes:
-    """The view as 32 by 32 greys: enough to tell that something moved (about 3 ms)."""
-    try:
-        import io
-
-        from PIL import Image
-
-        im = Image.open(io.BytesIO(frame.jpeg))
-        im.draft("L", (128, 128))
-        return im.convert("L").resize((32, 32)).tobytes()
-    except Exception:
-        return b""
-
-
-def differs(a: bytes, b: bytes, by: int = 10, cells: int = 4) -> bool:
-    """Did more than a cursor or a clock change between two glimpses?"""
-    return len(a) != len(b) or sum(abs(x - y) > by for x, y in zip(a, b)) >= cells
-
-
 class Brain:
     def __init__(
         self,
@@ -299,6 +282,7 @@ class Brain:
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._held_done: str | None = None
+        self._done_checked: float | None = None  # the action whose outcome a done was last checked against
         self._reviewed = False  # a long job is looked over once before it ends
         self._amounts: set[str] = set()  # sums of money seen on screen during this task
         self._wrote = ""  # what it typed during this task
@@ -602,6 +586,11 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
+            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and await self._moved_on(frame):
+                self.print("  done held: the screen went on changing after the look it rests on")
+                self._wants_look = True
+                self.feedback.append("Since you looked, your last step has taken effect and the window has changed. Look at it as it is now. If it shows what was asked for, write done "
+                                     "with what it shows, not with what you meant to happen. If something else happened, go on.")
             elif not self.confirmed and (len(self.task) > 120 or not cmd.args["text"].strip() and not self.said and not self.cfg.dry_run and self.cfg.text_turns) and not again:
                 self.print("  done held: nothing has been done for this request")
                 self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
@@ -1281,6 +1270,13 @@ class Brain:
                         self.print(f"reply cut: the same {n} steps again")
                         self.feedback.append(f"Your reply was cut: you were writing the same {n} steps again without seeing what they did. Look now. What you opened may still be loading: then wait.")
                     continue
+                if self.cfg.text_turns and p.verb == "find" and sum(x.startswith("find ") for x in kept) >= MAX_FINDS:
+                    # Guessing at words one after the other: each costs time, and the first ones may have the answer.
+                    if not over:
+                        over.append(p.raw)
+                        self.print(f"reply cut after {MAX_FINDS} searches")
+                        self.feedback.append(f"Your reply was cut after {MAX_FINDS} finds. What they and the page say is here now: answer from that if it is there.")
+                    continue
                 n_cmds += 1
                 kept.append(p.raw)
                 t = ActionTiming(
@@ -1463,6 +1459,25 @@ class Brain:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
 
+    async def _moved_on(self, frame: Frame) -> bool:
+        """Has the window changed since `frame`, the one a done was written from?
+        Apps answer a press at once with a highlight and only later with its effect,
+        so it waits until the last action is `OUTCOME_S` old. Once per action."""
+        acted = self._last_dispatch_t
+        if acted is None or acted == self._done_checked or self.elements is None or self.table is None:
+            return False
+        self._done_checked = acted
+        while self.clock.now() - acted < OUTCOME_S and not self._spoke and not self.killswitch.stopped:
+            await asyncio.sleep(0.03)
+        now = self.ring.newest()
+        if now is None or now.seq <= frame.seq or self._spoke or self.killswitch.stopped:
+            return False
+        table = await self.elements.wait_for(now.seq, now.width, now.height)
+
+        def said(t) -> list[str]:  # not what runs by itself: clocks, counters, sliders
+            return [re.sub(r"\d+", "0", x) for x in t.state_text(limit=200).splitlines() if not re.search(r"slider|progressindicator|\d:\d\d", x)]
+        return table is not None and said(table) != said(self.table)
+
     async def _settle(self) -> None:
         """Wait (bounded) until the screen shows a reaction to our last action.
 
@@ -1612,10 +1627,9 @@ class Brain:
                 seen_t, noticed = changed_t, None
 
     async def _run(self, task: str) -> RunResult:
-        # Off by default: inside a task the next turn starts the moment the
-        # screen reacts, so a read-ahead only reads a half-finished state and
-        # the turn then waits for it and reads again (measured live: about
-        # 1.7 s a turn against 1.1 s without it).
+        # The screen streams to the model while Freefall acts and waits, so that a turn
+        # adds only words (Basalt 0.7.3: first word after 0.17 s against 0.76 s with a
+        # picture still to read; six everyday jobs, two runs each: 58 and 64 s against 68 and 87 s).
         observer = asyncio.create_task(self._observe_loop()) if self.cfg.read_ahead else None
         try:
             return await self._run_task(task)

@@ -49,6 +49,14 @@ people are sometimes taken for talk to them, or the reverse.
    result: it has not been read yet.
 4. **Check.** `done` in the same reply as an action is held until the result has been seen.
 
+While Freefall acts and waits, the screen is streamed: each change goes to the server at once and is read into
+its cache, so the next turn adds only words. Measured with made-up frames: first word after 0.17 s, against
+0.76 s with a picture still to read and 1.3 s with a 4-frame clip. Six everyday jobs, two runs each, took 58
+and 64 s with it and 68 and 87 s without. This is not a continuous feed: the stream pauses while the model
+writes a reply, frames are stills except where something keeps moving, and a picture takes about 0.75 s to read.
+
+`done` waits until the last action is 1.2 s old; if the window changed meanwhile, the model looks again.
+
 Between turns the screen is read ahead into the server's cache, so a spoken request sends little more
 than its own words.
 
@@ -91,6 +99,8 @@ A picture of 768 px adds about 0.25 s to a turn, one of 1280 px about 0.4 to 1.4
 
 ## Known limits
 
+- Music: asking for a mood ("something with more energy") from a page of the Apple Music catalogue often ends in
+  the same search again and again (16 December: "more energy" failed 6 of 6 times, "more chilled" 2 of 6; from a playlist both worked).
 - It can still misjudge: odd times in a plan, the price of a similar model, the wrong site named as the
   source. Check what matters.
 - Two controls of one name outside any list can cost it an extra turn or two.

@@ -104,6 +104,7 @@ class OpenAICompatibleProvider:
         self.observe_max = 3  # clips one turn may open with
         self._pending: list[dict] = []
         self._pending_seq = 0
+        self._pending_glimpse = b""  # what the last of them looks like
         self._observing: asyncio.Future | None = None
         self._streaming = False
         self.observed = 0  # clips read ahead so far
@@ -219,6 +220,7 @@ class OpenAICompatibleProvider:
         self._pending += parts
         if screen:
             self._pending_seq = screen[-1].seq
+            self._pending_glimpse = clips.glimpse_of(screen[-1])
         self.observed += 1
         self.observe_ms = round((time.monotonic() - started) * 1000, 1)
         return True
@@ -255,6 +257,7 @@ class OpenAICompatibleProvider:
         else:
             self._pending.append(part)
             self._pending_seq = screen[-1].seq
+            self._pending_glimpse = clips.glimpse_of(screen[-1])
             self.observed += 1
             self.observe_ms = round((time.monotonic() - started) * 1000, 1)
             return True
@@ -276,7 +279,10 @@ class OpenAICompatibleProvider:
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
         ahead = list(self._pending)  # clips `observe` already had the server read
         # A clip read ahead still shows the screen unless a changed frame came after it.
-        fresh = [] if not screen or ahead and not any(f.seq > self._pending_seq and f.changed for f in screen) else [self._screen_part(screen)]
+        # Compared by looking: `screen` is sampled, and a change between two samples marks neither.
+        known = bool(ahead) and bool(screen) and (screen[-1].seq <= self._pending_seq or self._pending_glimpse != b"" and not any(
+            f.seq > self._pending_seq and f.changed for f in screen) and not clips.differs(clips.glimpse_of(screen[-1]), self._pending_glimpse))
+        fresh = [] if not screen or known else [self._screen_part(screen)]
         image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
         text_part = [{"type": "text", "text": text}] if text else []
         if ahead:

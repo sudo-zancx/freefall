@@ -118,3 +118,22 @@ def clip_from_frames(
             cache[id(f)] = _scaled_jpeg(f, size, quality)
         jpegs.append(cache[id(f)])
     return mjpeg_avi(jpegs, size[0], size[1], fps), size[0], size[1]
+
+
+def glimpse_of(frame: Frame) -> bytes:
+    """The view as 32 by 32 greys: enough to tell that something moved (about 3 ms)."""
+    try:
+        import io
+
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(frame.jpeg))
+        im.draft("L", (128, 128))
+        return im.convert("L").resize((32, 32)).tobytes()
+    except Exception:
+        return b""
+
+
+def differs(a: bytes, b: bytes, by: int = 10, cells: int = 4) -> bool:
+    """Did more than a cursor or a clock change between two glimpses?"""
+    return len(a) != len(b) or sum(abs(x - y) > by for x, y in zip(a, b)) >= cells

@@ -669,3 +669,39 @@ def test_a_bare_done_before_anything_was_done_is_not_taken(live):
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("find a hotel"))
     assert result.status == "done" and result.summary == "Found it.", result
+
+
+def test_a_change_between_two_samples_is_not_missed(live):
+    """The sampled frames say "unchanged", but the newest one shows something else."""
+    seen, _ = live
+    p = video_provider()
+
+    async def go():
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "one")], images=[frame(1)])]
+        assert await p.observe([frame(2)])
+        other = Frame(frame(9, color=(20, 20, 20)).jpeg, 1280, 720, 9.0, seq=9, changed=False)
+        [c async for c in p.stream([Message("system", "sys"), Message("user", "two")], images=[other])]
+
+    asyncio.run(go())
+    assert kinds(seen[-1]) == ["image_url", "image_url", "text"]
+
+
+def test_done_is_checked_once_against_what_the_last_action_led_to(monkeypatch):
+    from types import SimpleNamespace as N
+
+    from freefall.brain import loop
+
+    monkeypatch.setattr(loop, "OUTCOME_S", 0.0)
+    Loop = next(k for k in vars(loop).values() if isinstance(k, type) and "_moved_on" in vars(k))
+    table = lambda text: N(state_text=lambda limit: text)  # noqa: E731
+
+    def check(after):
+        async def wait_for(*_a):
+            return table(after)
+
+        me = N(_last_dispatch_t=1.0, _done_checked=None, elements=N(wait_for=wait_for), table=table("text \"Redbone\"\nslider 10"), _spoke=False,
+               killswitch=N(stopped=False), clock=N(now=lambda: 5.0), ring=N(newest=lambda: frame(3)))
+        return [asyncio.run(Loop._moved_on(me, frame(2))) for _ in range(2)]
+
+    assert check("text \"Relax\"\nslider 11") == [True, False]  # one more look, not one after the other
+    assert check("text \"Redbone\"\nslider 12") == [False, False]
