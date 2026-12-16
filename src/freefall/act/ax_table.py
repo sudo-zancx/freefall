@@ -24,7 +24,10 @@ ONE_LINE = {"AXTextField", "AXSearchField", "AXComboBox"}
 WINDOW_BUTTONS = {"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"}
 PRESSABLE = {"AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
              "AXDisclosureTriangle", "AXTab"}
-MAX_TEXTS = 40  # plain texts listed after the controls
+MAX_TEXTS = 80  # plain texts listed after the controls
+# What an app says without it being a control: labels, headings, and the rows of things it draws
+# itself, such as a forecast or a chart. Groups count when nothing is inside them.
+SAYS = {"AXStaticText", "AXHeading", "AXGenericElement", "AXGroup"}
 TEXT_ATTRS = (("title", "AXTitle"), ("label", "AXDescription"), ("placeholder", "AXPlaceholderValue"),
               ("id", "AXIdentifier"), ("value", "AXValue"))
 
@@ -136,15 +139,19 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                 err, n = AS.AXUIElementGetAttributeValueCount(elem, "AXRows" if role != "AXList" else "AXChildren", None)
                 if err == 0 and n > 12:  # more than shows at once: say how many
                     long_lists.append((str(_attr(AS, elem, "AXDescription") or _attr(AS, elem, "AXTitle") or "list")[:40], int(n)))
-            if role == "AXStaticText" and not page and len(texts) < MAX_TEXTS:
-                value = _attr(AS, elem, "AXValue")
+            if role in SAYS and not page and len(texts) < MAX_TEXTS:
+                value = _attr(AS, elem, "AXValue") if role == "AXStaticText" else None
+                if not (isinstance(value, (str, int, float)) and str(value).strip()) and not (role == "AXGroup" and _attr(AS, elem, "AXChildren")):
+                    value = _attr(AS, elem, "AXDescription")
                 if isinstance(value, (str, int, float)) and str(value).strip():
                     rect = _rect(AS, elem)
                     box = to_frame(rect, view, frame.width, frame.height) if rect else None
+                    # Some apps pad shown numbers with invisible direction marks.
+                    shown = " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())[:200]
                     if box:
-                        # Some apps pad shown numbers with invisible direction marks.
-                        shown = " ".join("".join(c for c in str(value) if c.isprintable()).split())[:200]
-                        texts.append({"role": role, "x": box[0], "y": box[1], "w": box[2], "h": box[3], "value": shown})
+                        texts.append({"role": "AXStaticText", "x": box[0], "y": box[1], "w": box[2], "h": box[3], "value": shown})
+                    elif rect and rect[2] > 0 and rect[3] > 0 and len(shown) > 3:  # further up or down: still there to read
+                        texts.append({"role": "AXStaticText", "x": 0, "y": 0, "w": 1, "h": 1, "value": shown, "off": out_of_view(rect, view)})
             if isinstance(role, str) and role in ACTIONABLE:
                 rect = _rect(AS, elem)
                 box = to_frame(rect, view, frame.width, frame.height) if rect else None
@@ -178,6 +185,14 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                     out[len(out) + 1] = el
                     refs[len(out)] = elem
             children = _attr(AS, elem, "AXChildren")
+            if children and role == "AXImage" and _attr(AS, elem, "AXSubrole") == "AXMapArea":
+                # A map lists every town on it, also those far outside the window: only a few that show.
+                shown = []
+                for c in list(children)[:60]:
+                    r = _rect(AS, c)
+                    if len(shown) < 12 and r and to_frame(r, view, frame.width, frame.height):
+                        shown.append(c)
+                children = shown
             if children:
                 queue.extend(list(children))
     except Exception:
@@ -201,8 +216,10 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
         refs = {i: refs[n] for i, n in enumerate(kept, 1)}
         out = {i: out[n] for i, n in enumerate(kept, 1)}
         texts = [t for t in texts if not any(r["title"] == t["value"] and inside(t, r) for r in rows)]
-    for t in texts:  # after the controls, so their numbers stay put when a text comes or goes
-        if len(out) < MAX_ELEMENTS:
+    named = " | ".join(str(el.get(k) or "") for el in out.values() for k in ("title", "label", "value")).casefold()
+    for t in [t for t in texts if not t.get("off")] + [t for t in texts if t.get("off")]:
+        # After the controls, so their numbers stay put when a text comes or goes.
+        if len(out) < MAX_ELEMENTS + MAX_TEXTS and not (t.get("off") and t["value"].casefold() in named):
             out[len(out) + 1] = t
     out.update(controls)
     refs.update(page_refs)
@@ -243,6 +260,29 @@ def _sidebar_cell(AS, row):
     return None
 
 
+def matching(lines: list[str], words: str, most: int = 8, wide: int = 240) -> list[str]:
+    """The lines that have the phrase, else those with all of its words, else with most of them;
+    each cut to what stands around it."""
+    want = " ".join(words.casefold().split())
+    parts = want.split()
+
+    def worth(line: str) -> float:
+        low = line.casefold()
+        return 2.0 if want in low else sum(p in low for p in parts) / max(1, len(parts))
+
+    scored = [(worth(x), i) for i, x in enumerate(lines)]
+    best = max((w for w, _ in scored), default=0)
+    if best < 0.5:
+        return []
+    out = []
+    for i in [i for w, i in scored if w == best][:most]:
+        line, low = lines[i], lines[i].casefold()
+        at = max(0, low.find(want if want in low else next(p for p in parts if p in low)) - wide // 3)
+        cut = ("..." if at else "") + line[at:at + wide] + ("..." if at + wide < len(line) else "")
+        out.append(cut if cut not in out else "")
+    return [x for x in out if x]
+
+
 def out_of_view(r, view) -> str:
     """Which way something that does not show lies: what to scroll towards."""
     if r[1] + r[3] / 2 < view[1]:
@@ -259,7 +299,7 @@ def how_far(r, window) -> float | None:
 
 def overflows(r, window) -> bool:
     """Content taller than the window it is in scrolls, whether or not the app calls it a scroll area."""
-    return window is not None and r[2] > window[2] * 0.35 and r[3] > window[3] + 40
+    return window is not None and r[2] > 150 and r[3] > window[3] + 40
 
 
 def seen_part(r, window) -> float:
@@ -387,10 +427,10 @@ class LocalElements:
         frames = self.ring.latest(1)
         return frames[-1] if frames else None
 
-    async def app_in_front(self, name: str, timeout: float = 4.0) -> str | None:
+    async def app_in_front(self, name: str, timeout: float = 4.0, folder: bool = False) -> str | None:
         """Wait until the app (or the Finder, for a folder) that `open` named
         is in front and captured. None on success, else what went wrong."""
-        want = "maps" if name.lower().startswith(("directions:", "map:")) else "finder" if name.startswith(("~", "/")) else name.strip().casefold().removesuffix(".app")
+        want = "maps" if name.lower().startswith(("directions:", "map:")) else "finder" if name.startswith(("~", "/")) or folder else name.strip().casefold().removesuffix(".app")
         deadline = time.monotonic() + timeout
         seen = ""
         while time.monotonic() < deadline:
@@ -652,6 +692,18 @@ class LocalElements:
         if left:
             return f'{len(left)} of {len(found)} windows of "{name}" stayed open: it may be asking something', ""
         return None, f'{name}: {len(found)} window{"s" if len(found) > 1 else ""} closed, nothing of it is left to close'
+
+    def find(self, words: str) -> tuple[str | None, str]:
+        """Where the window says `words`: all of a long page, also the parts not shown yet."""
+        frame = self._latest()
+        table = self.reader(frame, self._pid) if frame is not None and self._pid else self._table
+        if table is None:
+            return "this window has no text to search: look at the picture", ""
+        lines = table.doc or [str(el.get("value") or element_name(el)) for el in table.elements.values()]
+        hits = matching(lines, words)
+        if not hits:
+            return None, f'find "{words}": nothing in this window has it; try another word for it'
+        return None, f'find "{words}": ' + " / ".join(hits)
 
     def select(self, words: str) -> tuple[str | None, str]:
         """Select `words` in the text being worked in, so that typing replaces

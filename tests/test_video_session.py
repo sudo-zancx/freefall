@@ -345,7 +345,18 @@ def test_a_runaway_reply_is_cut_and_a_repeating_run_ends(live):
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("count"))
     assert result.status == "asked" and "repeating" in result.summary, (result, brain.confirmed[-3:])
-    assert result.turns == 3 and result.commands == 3 * MAX_STEPS
+    # Three times the same, then one turn to answer with what it has.
+    assert result.turns == 4 and result.commands == 4 * MAX_STEPS
+
+
+def test_a_run_going_in_circles_may_still_answer(live):
+    seen, state = live
+    state["replies"] = ["press a\n"] * 3 + ['done "Open till nine."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("find one that is open"))
+    assert result.status == "done" and "nine" in result.summary, result
+    assert "write done with it now" in str(seen[-1]["messages"][-1]["content"])
 
 
 def test_the_loop_reads_a_screen_change_ahead_while_it_waits(live):

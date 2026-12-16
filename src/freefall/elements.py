@@ -25,6 +25,7 @@ MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this m
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
+PROMPT_TEXT_CHARS = 160  # what a window says: a forecast, a place with its rating. The end often matters most
 TEXT_KEYS = ("title", "label", "placeholder", "id", "value")
 FIELDS = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
 ACTIONABLE = {
@@ -88,9 +89,15 @@ class ElementTable:
             hits = [n for n, el in self.elements.items() if el.get("page") and same(element_name(el)).startswith(want)]
             if not hits:  # "New Game" for "N or R New Game": whole words, and only when one control has them
                 near = [n for n, el in self.elements.items() if el.get("role") != "AXStaticText" and f" {want} " in f" {same(element_name(el))} "]
+                if not near and len(want) >= 12:  # a long name written down only as far as it was shown
+                    near = [n for n, el in self.elements.items() if el.get("role") != "AXStaticText" and same(element_name(el)).startswith(want)]
                 hits = near if len(near) == 1 else []
             first = [n for n in hits if self.elements[n].get("role") in ("AXRadioButton", "AXCheckBox")]
             hits = first if len(first) == 1 else hits
+        if not hits and kind != "el_press" and want in ("search", "search field", "search bar", "search box"):
+            # Apps give theirs all sorts of names ("Apple Maps"): what it is for is enough when there is one.
+            fields = [n for n, el in self.elements.items() if el.get("role") == "AXSearchField"]
+            hits = fields if len(fields) == 1 else []
         fit = [n for n in hits if (self.elements[n].get("role") in FIELDS) == (kind != "el_press")]
         return fit or hits
 
@@ -109,7 +116,8 @@ class ElementTable:
                 continue  # in the page's own document
             name, role = element_name(el), element_role(el)
             if el.get("role") == "AXStaticText":
-                out.append(f"shows {quote(str(el.get('value') or name)[:PROMPT_VALUE_CHARS])}")
+                where = f" ({el['off']})" if el.get("off") else ""
+                out.append(f"shows {quote(str(el.get('value') or name)[:PROMPT_TEXT_CHARS])}{where}")
                 continue
             kind = "el_type" if el.get("role") in FIELDS else "el_press"
             if name and len(name) <= PROMPT_VALUE_CHARS and self.find(name, kind) == [n]:
@@ -118,14 +126,14 @@ class ElementTable:
                 cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
                 if space == "norm1000":
                     cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))
-                line = f"#{n} {role}" + (f" {quote(name[:PROMPT_VALUE_CHARS])}" if name else "") + f" @{cx},{cy}"
+                line = f"#{n} {role}" + (f" {quote(name[:PROMPT_TEXT_CHARS])}" if name else "") + f" @{cx},{cy}"
             value = el.get("value")
             if value and value != name:
                 line += " = " + quote(value[:PROMPT_VALUE_CHARS])
             if el.get("enabled") is False:
                 line += " (disabled)"
             if el.get("off"):
-                line = line.split(" @")[0] + f" ({el['off'] if isinstance(el['off'], str) else 'out of view'}; press works)"
+                line = line.split(" @")[0] + f" ({el['off'] if isinstance(el['off'], str) else 'out of view'})"
             out.append(line)
         return out
 

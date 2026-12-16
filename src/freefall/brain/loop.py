@@ -258,6 +258,7 @@ class Brain:
         self._shown: str | None = None  # the window's controls and texts this turn, when no picture went with them
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
+        self._last_word = False  # told to answer with what it has
         self._repeats = 0  # identical replies in a row after the first
         self._refusals = 0  # steps the user did not allow
         self._told = 0  # how many of `confirmed` the model has been told about
@@ -317,6 +318,7 @@ class Brain:
         self.transcript, self.said, self.closed, self.extra_images = [], [], [], []
         self._done_summary = self._opened = self._last_dispatch_t = self._last_reply = None
         self._hears = self._told = self._repeats = self._refusals = 0
+        self._last_word = False
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
         self._tried, self._steps_before = {}, []
         if self.guard is not None:
@@ -859,6 +861,8 @@ class Brain:
         lines = self._control_lines(table, look)
         if lines and getattr(table, "lists", None):
             lines = lines + ["(rows in all, shown or not: " + ", ".join(f"{quote(n)} {c}" for n, c in table.lists) + ")"]
+        if any(line.endswith(("(above)", "(below)", "(to the side)")) for line in lines or ()):
+            lines = lines + ["(above, below, to the side: out of view now; press works on them all the same)"]
         if lines and getattr(table, "keyboard", None):
             name, holds = table.keyboard
             lines = lines + [f'(the keyboard is in the field {quote(name)}, which ' + (f"holds {quote(holds)})" if holds else "is empty)")]
@@ -1519,6 +1523,13 @@ class Brain:
                 break
             if self._spoke:
                 self._done_summary = None  # the user had more to say: that comes first
+                continue
+            if self.cfg.text_turns and self._repeats >= 2 and not self._last_word:
+                # It may well have what was asked for and only not say so: one turn to answer.
+                self._last_word = True
+                self._wants_look = True
+                self.feedback.append("These steps lead nowhere new, so stop them. If the window shows what was asked for, write done with it now. "
+                                     "If not, write done and say plainly what you found and what is missing.")
                 continue
             if self.cfg.text_turns and self._repeats >= 2:
                 # Told once that it repeats itself, and it did it again: more

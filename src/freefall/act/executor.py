@@ -39,6 +39,9 @@ def maps_address(target: str) -> str | None:
     m = re.fullmatch(r"\s*directions:\s*(?:from\s+)?(?:(.+?)\s+)?to\s+(.+?)\s*", target, re.I)
     if m:
         return "maps://?" + (f"saddr={quote(m.group(1), safe='')}&" if m.group(1) else "") + f"daddr={quote(m.group(2), safe='')}&dirflg=d"
+    m = re.fullmatch(r"\s*directions:\s*(.+?)\s*", target, re.I)  # only where to: from where the user is
+    if m:
+        return f"maps://?daddr={quote(m.group(1), safe='')}&dirflg=d"
     m = re.fullmatch(r"\s*map:\s*(.+?)\s*", target, re.I)
     return f"maps://?q={quote(m.group(1), safe='')}" if m else None
 
@@ -67,7 +70,21 @@ def open_locally(target: str) -> str | None:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=10)
     except Exception as exc:
         return f"open failed: {exc}"
+    if done.returncode != 0 and argv[1] == "-a":
+        # No app of that name: perhaps a folder one would find in the home folder, on the disk, or a disk.
+        folders = folders_called(target)
+        if folders:
+            done = subprocess.run(["/usr/bin/open", folders[0]], capture_output=True, text=True, timeout=10)
     return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
+
+
+def folders_called(name: str) -> list[str]:
+    """Where a folder or disk of this name is: the home folder, the startup disk, the disks."""
+    import os
+
+    if not name or "/" in name or name.startswith((".", "~")):
+        return []
+    return [f for at in (os.path.expanduser("~"), "/", "/Volumes") if os.path.isdir(f := os.path.join(at, name))]
 
 
 def pointer_position():
@@ -303,7 +320,13 @@ class Executor:
                 res.error = await asyncio.to_thread(open_locally, name)
                 if res.error is None and self.local_elements is not None:
                     # The next line may type: never before the app is really in front.
-                    res.error = await self.local_elements.app_in_front(name)
+                    res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
+                    if res.error is None and (same := folders_called(name)):
+                        res.note = f'Opened the app {name}. There is a folder of that name too: open "{same[0]}"'
+                    if res.error is not None and (folders := folders_called(name)):
+                        res.error = await self.local_elements.app_in_front(name, 1.0, folder=True)
+                        if res.error is None and len(folders) > 1:
+                            res.note = f'Opened the folder {folders[0]}. Another of that name: open "{folders[1]}"'
             res.injected = res.error is None
             return res
         if cmd.verb == "close" and self.live:
@@ -314,7 +337,7 @@ class Executor:
             res.error, res.note = await asyncio.to_thread(self.local_elements.close, cmd.args["text"])
             res.injected = res.error is None
             return res
-        if cmd.verb in {"select", "place"} and self.live:
+        if cmd.verb in {"select", "place", "find"} and self.live:
             if self.local_elements is None or not hasattr(self.local_elements, cmd.verb):
                 res.error = f"{cmd.verb} needs accessibility"
                 return res
@@ -322,7 +345,7 @@ class Executor:
             if behind > 0:
                 await asyncio.sleep(behind)  # keys still on their way to the app
             do = getattr(self.local_elements, cmd.verb)
-            args = (cmd.args["text"],) if cmd.verb == "select" else (cmd.args["text"], cmd.args["where"], cmd.args["screen"])
+            args = (cmd.args["text"],) if cmd.verb != "place" else (cmd.args["text"], cmd.args["where"], cmd.args["screen"])
             res.posted_t = self.clock.now()
             res.error, res.note = await asyncio.to_thread(do, *args)
             res.injected = res.error is None

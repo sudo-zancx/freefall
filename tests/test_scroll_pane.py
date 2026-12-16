@@ -13,6 +13,12 @@ def test_the_hand_on_a_side_list_still_scrolls_the_main_pane():
     assert main_pane([("side", SIDE), ("content", CONTENT)], WINDOW, near=(600, 400)) == "content"
 
 
+def test_a_narrow_card_beside_a_map_scrolls_and_not_the_map():
+    window, card = (448, 78, 1024, 768), (664, 86, 282, 1280)
+    assert overflows(card, window)
+    assert main_pane([("card", card)], window, near=(1200, 400)) == "card"
+
+
 def test_of_two_big_panes_the_one_under_the_hand_wins():
     left, right = (488, 220, 500, 640), (990, 220, 546, 640)
     assert main_pane([("left", left), ("right", right)], WINDOW, near=(600, 400)) == "left"

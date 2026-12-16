@@ -37,7 +37,7 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close", "select", "place",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "glide", "pace", "close", "select", "place", "find",
 } | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -63,7 +63,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 PACES = {"fast": 0.4, "normal": 1.0, "careful": 1.5}  # how long movements take, against normal
-STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open", "select"}
+STRING_VERBS = {"type", "say", "done", "note", "think", "pace", "close", "point", "open", "select", "find"}
 PLACES = ("left", "right", "top", "bottom", "full", "center")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
@@ -293,11 +293,25 @@ _NAMED = re.compile(r'"([^"]{1,200})"\s*$')
 _NAMED_TYPE = re.compile(r'(?:in|into)\s+"([^"]{1,200})"\s*:?\s*(".*")\s*$', re.S)
 
 
+class _NothingYet:
+    """A window whose controls are not read yet."""
+
+    late = True
+
+    def find(self, _name: str, _kind: str) -> list[int]:
+        return []
+
+    def get(self, _n: int) -> None:
+        return None
+
+
 def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed | None:
     """`press "Equals"`, `type in "Search" "tea"`, `focus "Search"`: an element
     by its name. None when the line is not of this form."""
     if elements is None:
-        return None
+        if verb != "type" or not _NAMED_TYPE.match(rest):
+            return None
+        elements = _NothingYet()  # `type in "Search" "tea"` before any list: the field is looked up when its turn comes
     rest = re.sub(r'^(in\s+|into\s+)?(?:option|button|link|menu|menuitem|checkbox|textfield|searchfield|textarea|radiobutton|row|tab|cell)\s+(?=["#])', r"\1", rest)  # the list's own wording
     if verb == "type":
         m = _NAMED_TYPE.match(rest)
@@ -466,6 +480,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         text = _unquote(rest)
         if verb == "pace" and text.strip().lower() not in PACES:
             return bad("pace is fast, normal or careful")
+        if verb == "find" and not (text.strip() and len(text) <= 120):
+            return bad("find needs a word or two to look for")
         if verb == "select" and not 0 < len(text) <= 2000:
             return bad("select needs the words to select")
         if verb == "close" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):

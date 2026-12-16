@@ -150,12 +150,13 @@ type "text"               type into the focused field or document
 type in "Field" "text"    type into the field called Field; a one-line field's old text is replaced
 focus "Field"
 select "old words"        select these words in the text you are in, \\n for its line ends; then type replaces them, press delete removes them
-open "App Name"           open an app or bring it to the front; also a folder: open "~/Downloads"
+open "App Name"           open an app or bring it to the front; also a folder: open "~/Downloads", open "Music"
 open "directions: Bristol to Cardiff"   a driving route in Maps; also open "map: pizza in Leeds"
 close "App Name"          close that app's windows, or the one window with that title, and nothing else
 place "App Name" left      put its window on that half of its screen; also right, top, bottom, full, center; add on second screen
 click X Y [right] [xN]    only for a thing you see in a picture of this turn and the list does not have; 0-1000 grid
 double X Y | drag X1 Y1 X2 Y2
+find "word"               every place this window or page says it, also far down a long page: quicker than scrolling to look for a fact
 scroll to "text"          bring a heading or control into view, for the user to see or for a picture
 scroll down               or up, left, right; add a name to scroll what is there: scroll right "Accessories"
 inspect X Y W H           see a region up close next turn
