@@ -547,10 +547,11 @@ class LocalElements:
             await asyncio.sleep(0.1)
         return False
 
-    async def resolve(self, name: str, verb: str, timeout: float = 1.5, number: int = 0):
+    async def resolve(self, name: str, verb: str, timeout: float = 1.5, number: int = 0, patience: float = 0.4):
         """(id, element, frame) for a control named in the reply before it was
         on screen, or the reason it cannot be used. Only in the app this reply
-        works in: the same name in another app is another control."""
+        works in: the same name in another app is another control. `patience` is
+        how long a window that is there may take to show it."""
         deadline = time.monotonic() + timeout
         near: list[str] = []
         grey = 0.0  # greyed out, until when to wait for it
@@ -575,7 +576,7 @@ class LocalElements:
                     if hits:
                         return f"{len(hits)} controls have that name. Say which by its number: {table.places(hits)}"
                     if not near:  # the window is there; give it a moment to finish, no more
-                        deadline = min(deadline, time.monotonic() + 0.4)
+                        deadline = min(deadline, time.monotonic() + patience)
                     near = table.near(name) or [element_name(e) for e in table.elements.values() if element_name(e)][:12]
             if time.monotonic() >= deadline:
                 return "no such control in the front window" + (f"; it has: {', '.join(near)}" if near else "")

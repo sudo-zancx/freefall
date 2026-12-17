@@ -55,6 +55,19 @@ def read(jpeg: bytes, width: int, height: int) -> list[tuple[str, tuple[int, int
         return []
 
 
+def warm() -> None:
+    """The first reading loads the recogniser (about 0.4 s instead of 0.05 s): have that behind us."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGB", (240, 80), "white")
+    ImageDraw.Draw(picture).text((20, 30), "Freefall", fill="black")
+    out = io.BytesIO()
+    picture.save(out, "JPEG")
+    read(out.getvalue(), 240, 80)
+
+
 def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
 

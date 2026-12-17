@@ -50,10 +50,8 @@ MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop write
 from ..act.webpage import changes, open_choices  # noqa: E402
 
 PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
-
-
-
 BLIND_S = 1.0  # the capture confirms what is on screen 20 times a second; after this long without, nobody knows
+ANSWER_S = 0.4  # apps answer a step within about 0.2 s; one that takes longer is noticed while the model writes
 
 
 @dataclass
@@ -310,6 +308,7 @@ class Brain:
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
         self._outdated = self._outdated_raw = ""  # the step of this reply that was aimed at a picture no longer true
         self._view_moved = self._spot_moved = 0  # how often in a row a step was held for that
+        self._unanswered = False  # this turn began before the app had shown any answer to the last steps
         self._let_by: Command | None = None  # a step that may run although its window moves by itself
         self._saw: Frame | None = None  # what the last picture the model got was made from
         self._turn_frame: Frame | None = None
@@ -518,6 +517,7 @@ class Brain:
         self._hears = self._told = self._repeats = self._refusals = 0
         self._last_word, self._held_done, self._quiet_after = False, None, False
         self._outdated, self._view_moved, self._spot_moved, self._let_by = "", 0, 0, None
+        self._unanswered = False
         self._backs = self._no_gain = self._back_turn = 0
         self._looks = 0
         self._page_read = self._recalled = self._claimed = False
@@ -1733,9 +1733,15 @@ class Brain:
         moves by itself (a video, a timer) would hold every step, so after two in a row only the
         spot itself counts, and a spot that never stands still is clicked in the end."""
         aimed = cmd.verb in ("click", "double", "drag") or cmd.verb == "hold" and cmd.args.get("key") == "mouse"
-        if not aimed or frame is None or not self.cfg.text_turns or self.cfg.dry_run:
+        early = not aimed and self._unanswered and cmd.verb in MUTATING and not self._turn_mutated
+        if not (aimed or early) or frame is None or not self.cfg.text_turns or self.cfg.dry_run:
             return True
         now = self.ring.newest()
+        if early and now is not None and now.seq > frame.seq and moved_on(frame, now):
+            self._unanswered, self._outdated = False, cmd.as_written  # the app has answered after all: look before doing more
+            return False
+        if not aimed:
+            return True
         if now is None:
             return True
         if frame is self._turn_frame and self._saw is not None:
@@ -1828,7 +1834,12 @@ class Brain:
         the first of them, and a turn started there sees the rest undone.
         """
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            first = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+            # What opens something may take its time. Anything else has answered by now or shows nothing:
+            # then the next turn starts, and an answer that still comes holds its first step.
+            slow = "open" in self._turn_verbs or not self.cfg.text_turns
+            most = self.cfg.app_response_timeout_s
+            first = await self.ring.wait_change_after(self._last_dispatch_t, most if slow else min(most, ANSWER_S))
+            self._unanswered = first is None
             quiet = self.cfg.settle_quiet_s
             if first is None and self.cfg.text_turns and self._acted_unseen and not self._turn_verbs <= {"glide", "scroll", "say", "think", "note", "plan", "tick", "inspect", "wait", "pace"}:
                 self._quiet_after = True

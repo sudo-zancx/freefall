@@ -409,7 +409,14 @@ class Executor:
                     res.error = await asyncio.to_thread(self.local_elements.menu, element_name(el))
                     res.injected = res.error is None
                     return res
-                found = await self.local_elements.resolve(element_name(el), cmd.verb, number=el.get("number", 0))
+                press = cmd.verb == "el_press" and not el.get("number")
+                found = await self.local_elements.resolve(element_name(el), cmd.verb, number=el.get("number", 0), **({"patience": 0.0} if press else {}))
+                if press and isinstance(found, str) and found.startswith("no such control"):
+                    # Not in the list. If it is there to read, word for word and once, it is clicked
+                    # at once; only what is nowhere yet is waited for.
+                    if (clicked := await self._press_seen(cmd, element_name(el), found, res, sure=True)) is not None:
+                        return clicked
+                    found = await self.local_elements.resolve(element_name(el), cmd.verb)
                 if isinstance(found, str) and cmd.verb == "el_press" and not el.get("number") and found.startswith("no such control"):
                     return await self._press_seen(cmd, element_name(el), found, res)
                 if isinstance(found, str):
@@ -704,16 +711,23 @@ class Executor:
             res.note = f'No field had the cursor, so it went into "{name[:40]}".'
         return res
 
-    async def _press_seen(self, cmd: Command, name: str, why: str, res: ExecResult) -> ExecResult:
-        """No list of the app names this, but it may be there to read: then it is clicked where it stands."""
+    async def _press_seen(self, cmd: Command, name: str, why: str, res: ExecResult, sure: bool = False) -> ExecResult | None:
+        """No list of the app names this, but it may be there to read: then it is clicked where it stands.
+        `sure`: only if it says exactly that in one place, else None and nothing is done."""
         from . import see_text
 
         frame = self.local_elements._latest()
+        if sure and frame is None:
+            return None
         if frame is None or not frame.meta.get("focus_pid") or frame.meta.get("focus_pid") != getattr(self.local_elements, "_pid", None):
+            if sure:
+                return None
             res.error = why
             return res
         lines = await asyncio.to_thread(see_text.read, frame.jpeg, frame.width, frame.height)
         hits = see_text.match(lines, name)
+        if sure and (len(hits) != 1 or see_text._plain(hits[0][0]) != see_text._plain(name)):
+            return None
         if not any(see_text._plain(t) == see_text._plain(name) for t, _b in hits) and hasattr(self.local_elements, "menu_called"):
             path, has = await asyncio.to_thread(self.local_elements.menu_called, name)
             if path:
@@ -871,7 +885,7 @@ class Executor:
         if not click and away < 6:
             return
         quick = click and now - t < 0.35
-        seconds = 0.09 if quick else min(0.42, 0.14 + 0.055 * math.log2(1 + away / 40)) * PACES[self.pace]
+        seconds = 0.09 if quick else min(0.24, 0.09 + 0.03 * math.log2(1 + away / 40)) * PACES[self.pace]
         self._hand = (gx, gy, now + (0 if quick else seconds))
         self.overlay.fly(gx, gy, seconds, click=click)
         if not quick:

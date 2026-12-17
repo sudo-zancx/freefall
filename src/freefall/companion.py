@@ -18,6 +18,7 @@ from .overlay import Said
 _HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
 
 SOON = 0.8  # silence before an answer they wait for, or before work starts
+PAUSE = 0.35  # the app says a voice has stopped after this much silence, so that much is over by then
 READING = 1.5  # the words of a voice come within this after it, or it was a noise
 
 
@@ -42,7 +43,7 @@ class Ears:
         """The app hears a voice start, or pause."""
         self._on = on
         if not on:
-            self._off, self._due = self._clock(), True
+            self._off, self._due = self._clock() - PAUSE, True
 
     def said(self) -> None:
         """The words of the last voice have come."""
@@ -52,7 +53,7 @@ class Ears:
     def speaking(self) -> bool:
         """Also just after a voice: its words are on their way and may change everything.
         A noise has none, so that does not last."""
-        return self._on or self._due and self._clock() - self._off < READING
+        return self._on or self._due and self._clock() - self._off < PAUSE + READING
 
     @property
     def quiet(self) -> float:

@@ -10,6 +10,7 @@ read after the words.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from pathlib import Path
 
@@ -57,6 +58,7 @@ class LiveSession:
         from .capture.gate import ChangeGate
         from .capture.ring import FrameRing
         from .clock import SessionClock
+        from .act import see_text
         from .safety import KillSwitch, SafetyGate
         from .safety.guard import SafetyGuard
         from .tasks import TaskStore
@@ -72,6 +74,7 @@ class LiveSession:
                                  max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality, gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
                                  view=front_window)
         self.capturer.start()
+        threading.Thread(target=see_text.warm, daemon=True).start()
         self.killswitch = KillSwitch()
         self.executor = Executor(make_input_backend(True), clock, self.killswitch, live=True)
         self.executor.local_open = True
