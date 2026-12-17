@@ -35,4 +35,21 @@ enum Hear {
         }
         dispatchMain()
     }
+
+    /// `freefall-client voice-model`: fetch Parakeet once (Hugging Face, ~480 MB).
+    static func fetchModel() {
+        if Parakeet.installed { print("Parakeet is already here: \(Parakeet.folder.path)"); exit(0) }
+        print("Fetching Parakeet TDT 0.6B v3 (about 480 MB) into \(Parakeet.folder.path)")
+        Task {
+            do {
+                _ = try await Parakeet.fetch()
+                print(Parakeet.installed ? "Done." : "Fetched, but it is not complete; run it again.")
+                exit(Parakeet.installed ? 0 : 1)
+            } catch {
+                FileHandle.standardError.write(Data("Could not fetch it: \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        }
+        dispatchMain()
+    }
 }

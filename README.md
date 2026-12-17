@@ -64,6 +64,14 @@ openai-compatible = "http://127.0.0.1:8000/v1"   # your server
 
 The terminal app you start it from needs Screen Recording, Accessibility and Input Monitoring in Privacy & Security, and a restart after that. Calls also need the microphone.
 
+For much better recognition on calls, fetch NVIDIA's Parakeet speech model once on each Mac (about 470 MB from Hugging Face, into `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3`):
+
+```bash
+app/build/freefall-client voice-model
+```
+
+Apple's recogniser still shows the words as you speak; when you pause, Parakeet hears the whole sentence again on the Neural Engine (about 0.1 s) and that is what Freefall acts on. Without the model, calls use Apple's words as before. On the hearing benchmark (`benchmarks/hearing/run.sh`) it cut the word error rate from 7.7% to 2.7% (29% to 7% with a humming fan).
+
 Control-Shift-Space opens the panel; the microphone button starts a call. A server on another machine should be reached over `https://` or an SSH tunnel, because your screen travels to it; plain `http://` to another machine is refused unless you allow it yourself. The rest is in [VIDEO_INPUT.md](VIDEO_INPUT.md).
 
 ## What it will not do

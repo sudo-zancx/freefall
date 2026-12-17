@@ -30,6 +30,8 @@ public final class VoiceCall {
     private final class Thought {
         let feed: AsyncStream<AnalyzerInput>.Continuation
         let text: Task<String, Never>
+        var sound: [AVAudioPCMBuffer] = []  // all of it, to be heard again by Parakeet
+        var voiced = 0  // how many of those reach the last loud one
         var loud = BuddyModel.now, changed = 0.0, seconds = 0.0
 
         @MainActor init(locale: Locale, heard: @escaping @MainActor (String) -> Void) {
@@ -74,6 +76,8 @@ public final class VoiceCall {
     /// that long anyway (companion.PAUSE and SOON). Words still come out as said.
     static let pause = 0.8
 
+    static let knobs = ProcessInfo.processInfo.environment
+
     public init() {}
 
     /// `file`: an audio file played in at its own pace instead of the microphone (tests).
@@ -112,6 +116,7 @@ public final class VoiceCall {
         self.locale = locale; self.format = format
         let first = SpeechAnalyzer(modules: [ears], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         try await first.prepareToAnalyze(in: format)  // the model is in memory before the first word
+        if Self.knobs["FREEFALL_PARAKEET"] != "0" { await Parakeet.shared.load() }
         await first.cancelAndFinishNow()
         guard live else { return }
         if let file { try await play(file, as: format) } else { try listen(as: format) }
@@ -160,8 +165,9 @@ public final class VoiceCall {
         let voice = level > max(0.15, levels.sorted()[levels.count / 10]) + 0.1
         if let said = now {
             said.feed.yield(AnalyzerInput(buffer: sound))
+            said.sound.append(sound)
             said.seconds += long
-            if voice { said.loud = t }
+            if voice { said.loud = t; said.voiced = said.sound.count }
             let quiet = t - said.loud
             // In a loud room the level never drops: then no new words for a while is the pause.
             let wordless = said.changed > 0 && t - said.changed > 1.1
@@ -180,6 +186,8 @@ public final class VoiceCall {
             self.onHeard?(text)
         }
         recent.forEach { said.feed.yield(AnalyzerInput(buffer: $0)) }
+        said.sound = recent
+        said.voiced = recent.count
         recent = []
         now = said
         onVoice?(true)
@@ -193,9 +201,27 @@ public final class VoiceCall {
         let before = spoken
         spoken = Task { [weak self] in
             await before?.value
-            let text = await said.text.value
-            if let self, self.live, text.contains(where: { $0.isLetter || $0.isNumber }) { self.onSaid?(text) }
+            let apple = await said.text.value
+            guard apple.contains(where: { $0.isLetter || $0.isNumber }) else { return }  // a noise: Apple heard no words
+            var text = apple
+            // Parakeet hears it again, with the whole thought at once; Apple's words stand if it cannot.
+            if VoiceCall.knobs["FREEFALL_PARAKEET"] != "0", let better = await Parakeet.shared.hear(Parakeet.samples(VoiceCall.voiced(said))) {
+                let guesses = apple.split(separator: "\u{1F}").map(String.init)
+                text = VoiceCall.withOthers(VoiceCall.tidy(better), guesses)
+            }
+            if let self, self.live { self.onSaid?(text) }
         }
+    }
+
+    /// The thought up to a quarter second after its last loud sound: the pause
+    /// after it holds only the room, and a room with voices in it would be heard too.
+    private static func voiced(_ said: Thought) -> [AVAudioPCMBuffer] {
+        var end = said.voiced, tail = 0.0
+        while end < said.sound.count, tail < 0.25 {
+            tail += Double(said.sound[end].frameLength) / said.sound[end].format.sampleRate
+            end += 1
+        }
+        return Array(said.sound.prefix(end))
     }
 
     /// One or two words are easily misheard ("Done" for "Down") and the right one

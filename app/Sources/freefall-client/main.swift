@@ -65,6 +65,7 @@ usage: freefall-client <command> [options]
   overlay       draw Freefall's pointer and status panel from JSON lines on stdin
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   doctor        check permissions and displays
+  voice-model   fetch the Parakeet speech model calls use for their final words (~480 MB, once)
 """
 
 var argv = Array(CommandLine.arguments.dropFirst())
@@ -124,6 +125,8 @@ case "overlay":
     OverlayBridge.run(args)
 case "hear":
     Hear.run(args)
+case "voice-model":
+    Hear.fetchModel()
 case "overlay-demo":
     OverlayDemo.run(args)
 case "-h", "--help", "help":

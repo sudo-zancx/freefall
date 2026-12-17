@@ -26,13 +26,17 @@ let package = Package(
         .executable(name: "freefall-client", targets: ["freefall-client"]),
         .executable(name: "FixtureApp", targets: ["FixtureApp"]),
     ],
+    dependencies: [
+        // Parakeet TDT speech recognition on the Neural Engine (Apache-2.0); the model is fetched separately.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.7"),
+    ],
     targets: [
         // Pure Foundation: protocol, parser, mapping, event planning, kill switch.
         .target(name: "FreefallCore", swiftSettings: v5),
         // macOS frameworks: capture, audio, executor, input tap, overlay, session.
         .target(
             name: "FreefallClient",
-            dependencies: ["FreefallCore"],
+            dependencies: ["FreefallCore", .product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: v5,
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
