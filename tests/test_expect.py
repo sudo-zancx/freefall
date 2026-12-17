@@ -100,3 +100,27 @@ def test_a_lookup_after_the_expect_has_to_be_read_before_done(live):
     brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\nfind "total"\ndone "5,888 in all"\n', 'done "5,888"\n'])
     result = asyncio.run(brain.run("work out 128 times 46"))
     assert result.turns == 2 and result.summary == "5,888"
+
+
+class Page(Window):
+    def __init__(self, title, page):
+        super().__init__()
+        self.title, self.page = title, page
+
+    async def wait_for(self, seq, width, height, timeout=0.3):
+        t = ElementTable("t", seq, width, height, {1: {"role": "AXLink", "title": "Edit"}}, page=self.page)
+        t.title = self.title
+        return t
+
+
+def test_a_page_still_loading_pictures_is_the_page_a_done_was_written_from(live):
+    brain, _, _ = calculator(live, [])
+    brain.table = asyncio.run(Page("Ada Lovelace - Wikipedia", "Born 10 December 1815 in London").wait_for(1, 1280, 720))
+    brain.elements = Page("Ada Lovelace - Wikipedia", "Born 10 December 1815 in London, with a picture now")
+    assert asyncio.run(brain._same_page("She was born in 1815."))
+    assert not asyncio.run(brain._same_page("She was born in 1816."))  # a number it does not say
+    brain.elements = Page("Charles Babbage - Wikipedia", "Born 1791 ... 1815")
+    assert not asyncio.run(brain._same_page("She was born in 1815."))  # another page
+    brain.table.page = ""  # an app, not a page: a late change may be a step taking effect
+    brain.elements = Page("Ada Lovelace - Wikipedia", "Born 1815")
+    assert not asyncio.run(brain._same_page("She was born in 1815."))

@@ -838,7 +838,7 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
-            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and await self._moved_on(frame):
+            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and await self._moved_on(frame) and not await self._same_page(cmd.args["text"]):
                 self.print("  done held: the screen went on changing after the look it rests on")
                 self._wants_look = True
                 self.feedback.append("Since you looked, your last step has taken effect and the window has changed. Look at it as it is now. If it shows what was asked for, write done "
@@ -1914,6 +1914,20 @@ class Brain:
         self.feedback.append(f"You expected {quote(text)}, but {'after ' + format(ms / 1000, '.1f') + ' s ' if acted else ''}the window does not show it: "
                              f"{focus or 'the front app'}{', titled ' + quote(title) if title else ''}. The steps after it did not run. "
                              "Look at what is there: did a step miss, is it still loading, or does it say it in other words?")
+
+    async def _same_page(self, claim: str) -> bool:
+        """A web page that went on changing after the look (pictures, boxes loading) is still the
+        page a done was written from when its title is the same and it still says every number
+        the done does. Apps keep the closer look: there a late change is a step taking effect."""
+        before = self.table
+        frame = self.ring.newest()
+        if before is None or not getattr(before, "page", "") or frame is None or self.elements is None:
+            return False
+        now = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+        if now is None or not getattr(now, "page", "") or (getattr(now, "title", "") or "") != (getattr(before, "title", "") or ""):
+            return False
+        there = shown_form(window_words(now, str((frame.meta or {}).get("focus") or "")))
+        return all(shown_form(n) in there for n in re.findall(r"\d[\d,.]*\d|\d", claim))
 
     async def _moved_on(self, frame: Frame) -> bool:
         """Has the window changed since `frame`, the one a done was written from?
