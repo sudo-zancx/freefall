@@ -122,6 +122,8 @@ case "connect":
     Connect.run(args)
 case "overlay":
     OverlayBridge.run(args)
+case "hear":
+    Hear.run(args)
 case "overlay-demo":
     OverlayDemo.run(args)
 case "-h", "--help", "help":

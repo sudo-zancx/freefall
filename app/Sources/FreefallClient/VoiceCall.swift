@@ -13,6 +13,8 @@ public final class VoiceCall {
     public var onVoice: ((Bool) -> Void)?  // somebody starts to speak, and pauses
     public var onLevel: ((Double) -> Void)?
     public var onEnd: ((String?) -> Void)?  // nil, or why it could not go on
+    /// Seconds of a played-in file so far (tests): the clock its words are timed by.
+    public private(set) var played = 0.0
 
     private let engine = AVAudioEngine()
     private var tasks: [Task<Void, Never>] = []
@@ -125,7 +127,7 @@ public final class VoiceCall {
         guard let convert = AVAudioConverter(from: natural, to: format) else { return }
         let size = AVAudioFrameCount(natural.sampleRate / 20)
         let began = BuddyModel.now
-        var played = 0.0
+        played = 0
         while live {
             guard let b = AVAudioPCMBuffer(pcmFormat: natural, frameCapacity: size) else { return }
             if f.framePosition < f.length { try f.read(into: b, frameCount: size) } else {

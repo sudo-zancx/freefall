@@ -1,0 +1,37 @@
+# One spoken request per line. " | " is a pause of half a second to a second.
+Open Safari and search for flights to Rome
+Open Safari | and then search for flights to Rome next Friday
+Play my Discover Weekly playlist on Spotify
+Open Calculator and work out two hundred and forty five times eighteen
+Open TextEdit and write a note that says buy milk eggs and bread
+Find the PDF called invoice March in Finder and move it to the desktop
+Go to YouTube and play the latest video from Marques Brownlee
+Send a message to Sarah saying I will be ten minutes late
+Open Finder | go to Downloads | and delete the oldest zip file
+What is the weather like in Manchester tomorrow
+Set a timer for twenty five minutes
+Close all the Safari tabs except the first one
+Open System Settings and turn on dark mode
+Search YouTube for how to make sourdough bread and play the first result
+Open Notes and make a new note called shopping list
+Copy the last paragraph | and paste it into a new TextEdit document
+Scroll down to the bottom of the page
+Click the blue button that says continue
+Take a screenshot of this window and save it to the desktop
+Turn the volume down to thirty percent
+Open Mail and reply to the email from James saying thanks I will look at it tonight
+Rename the file report final to report version two
+Open Spotify | pause the music | and skip to the next song
+Calculate fifteen percent of three hundred and forty pounds
+Open Google Chrome and go to bbc dot co dot uk
+Create a new folder on the desktop called holiday photos twenty twenty six
+Fill in the form with my name Alex Turner and my age thirty two
+Stop
+Undo that
+Go back to the previous page
+Open Calendar and add a meeting with Priya on Tuesday at three pm
+Find a cheap hotel in Lisbon for two nights from the twelfth of January | and show me the ones with free cancellation
+Open Safari go to amazon and search for a USB C charger under twenty pounds then add the cheapest one to the basket
+Can you read me the first headline on the news website that is open right now
+Minimize every window apart from TextEdit
+Move this window to the left half of the screen | and open Finder on the right
