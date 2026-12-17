@@ -50,8 +50,14 @@ MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop write
 from ..act.webpage import changes, open_choices  # noqa: E402
 
 PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
+STILL = " ... (They are still speaking: these are only their first words, and the whole sentence comes next. Begin with what is certain already, such as opening the app, page or search they named. Leave the rest.)"
 BLIND_S = 1.0  # the capture confirms what is on screen 20 times a second; after this long without, nobody knows
 ANSWER_S = 0.4  # apps answer a step within about 0.2 s; one that takes longer is noticed while the model writes
+
+
+
+def plain_words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
 
 
 @dataclass
@@ -269,6 +275,7 @@ class Brain:
         self._searched = ""  # typed in a search field this turn
         self._verbs_before: set = set()  # and which
         self._asked_look = False  # it wrote `inspect` for the whole view
+        self.early = False  # begun while the user is still saying what they want
         self.quiet_until = 0.0  # no reading ahead before this (monotonic)
         self._reading = False  # `attend` is having the server read the screen
         self._look = True  # this turn came with a picture
@@ -358,6 +365,23 @@ class Brain:
         if not self.killswitch.stopped:
             self.feedback.append("macOS asked the user something and they answered it; carry on with the task.")
         return True
+
+    def whole(self, text: str) -> None:
+        """They have finished the sentence this job was begun on."""
+        begun, self.task, self.early = self.task, text, False
+        if plain_words(text) != plain_words(begun.split(STILL)[0]):
+            self.hear(text)
+        else:  # nothing was added: what is being written now is right
+            self.feedback.append("The user has finished speaking; that was all of it.")
+
+    async def _their_words(self, cmd: Command) -> None:
+        """While they are still saying what they want, only what can do no harm is done: something
+        is opened, or thought about. Everything else waits for the whole sentence."""
+        if not self.early or cmd.verb in {"think", "note", "plan", "tick", "release"}:
+            return
+        harmless = cmd.verb == "open" and not str(cmd.args.get("text", "")).lower().startswith("volume:")
+        while self.early and not harmless and not self.interrupted.is_set() and not self.killswitch.stopped:
+            await asyncio.sleep(0.02)
 
     def hear(self, text: str) -> None:
         """The user speaks while the task runs (a call): the turn under way
@@ -1447,6 +1471,7 @@ class Brain:
                     continue
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
+                await self._their_words(cmd)
                 await self._dispatch(cmd, timing, frame, assessment)
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
                     self._turn_mutated = True

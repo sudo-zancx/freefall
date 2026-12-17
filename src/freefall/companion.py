@@ -38,9 +38,11 @@ class Ears:
 
     def __init__(self, clock=time.monotonic):
         self._clock, self._on, self._off, self._due = clock, False, -1e9, False
+        self.voices = 0  # how many have started
 
     def voice(self, on: bool) -> None:
         """The app hears a voice start, or pause."""
+        self.voices += on and not self._on
         self._on = on
         if not on:
             self._off, self._due = self._clock() - PAUSE, True
@@ -48,6 +50,11 @@ class Ears:
     def said(self) -> None:
         """The words of the last voice have come."""
         self._due = False
+
+    @property
+    def hearing(self) -> bool:
+        """There is a voice right now."""
+        return self._on
 
     @property
     def speaking(self) -> bool:
@@ -75,6 +82,12 @@ class Companion:
         self.doing = ""  # what the job was asked
         self._mind: asyncio.Task | None = None
         self._stopped = -1e9
+        self.early = False  # the job was begun on half a sentence, and waits for the rest
+        self._halted = False  # ... and was called off before it had really begun
+        self._waiting = False  # what was judged waits for silence, and nothing has come of it yet
+        self._over: asyncio.Task | None = None  # judging the words so far
+        self._heard = ""  # what they have said so far in this breath
+        self._overheard = ""  # the words last judged that way
         self._told = 0.0  # up to when a job has been told the conversation
 
     # ------------------------------------------------------------- what comes in
@@ -87,7 +100,55 @@ class Companion:
         if self.working and after_stop(text) is not None:
             self._stopped = time.monotonic()
             return True
+        self._overhear(text)
         return False
+
+    def _idle(self) -> bool:
+        return not self.working and (self._mind is None or self._mind.done() or self._waiting)
+
+    def _overhear(self, text: str) -> None:
+        """They are still speaking. As soon as it is certain what it starts with, it starts."""
+        said = text.split()[:-1]  # the last word may still be growing
+        self._heard = " ".join(said)
+        if not self._idle() or len(said) < 2 or self._over is not None and not self._over.done():
+            return
+        words = " ".join([self.talk.words, *said]).strip()
+        if words != self._overheard:
+            self._overheard = words
+            self._over = asyncio.create_task(self._begin(words))
+            self._over.add_done_callback(lambda t: t.cancelled() or t.exception() is None or self.out(f"early start failed: {type(t.exception()).__name__}: {t.exception()}"))
+
+    async def _begin(self, words: str) -> None:
+        voice = self.ears.voices
+        free = lambda: self.ears.hearing and self.ears.voices == voice and self._idle()  # noqa: E731
+        if not await self.talk.can_begin(words):
+            return
+        # A few words can sound like an order ("she said open Notes"): the next ones have to bear it out.
+        first, sounded = self.talk.words, words
+        while free() and len(words) <= len(sounded):
+            await asyncio.sleep(0.02)
+            words = self._overheard = " ".join([first, self._heard]).strip()
+        if not free() or not await self.talk.can_begin(words) or not free():
+            return
+        s = await self.here()
+        if s is None or not free():
+            return
+        self._session, self.doing, self.early, self._halted = s, words, True, False
+        s.half()
+        before, self._told = self._before(), time.monotonic()
+        self.job = asyncio.create_task(self._work(s, words, before, early=True))
+        while self.early and self.working:
+            await asyncio.sleep(0.05)
+            if self.ears.quiet > LONG + 1 and (self._mind is None or self._mind.done()):
+                await self._drop()  # the rest never came: it was no speech, or could not be made out
+
+    async def _drop(self) -> None:
+        """What was begun on half a sentence is not what they want."""
+        if self.early:
+            self.early, self._halted = False, True
+            if self.working:
+                self._session.drop()
+                await asyncio.wait({self.job})
 
     def says(self, words: str) -> None:
         """A finished piece of speech, or a typed message."""
@@ -109,11 +170,12 @@ class Companion:
         self._think(typed)
 
     def stop(self) -> None:
+        self._halted, self.early = self._halted or self.early, False
         if self.working and (s := self._session) is not None:
             s.stop()
 
     def close(self) -> None:
-        for t in (self._mind, self.job):
+        for t in (self._over, self._mind, self.job):
             if t is not None:
                 t.cancel()
 
@@ -134,11 +196,13 @@ class Companion:
         hush = getattr(getattr(self._session, "brain", None), "hush", None)
         if hush:
             hush()  # working out what they mean comes before reading what is on screen
-        task = self.doing if self.working else ""
+        task = self.doing if self.working and not self.early else ""
         m = await talk.judge(0.0, task, typed)
         if m.kind == WAIT:
-            await ears.silence(LONG)  # with the silence known, is it still that?
+            await self._hush(LONG)  # with the silence known, is it still that?
             m = await talk.judge(ears.quiet, task, typed)
+        if not m.mine or m.kind != DO:
+            await self._drop()
         if not m.mine:
             if not await talk.to_me():
                 talk.aside()
@@ -150,7 +214,7 @@ class Companion:
             answer = await self._beside(task, m.kind == LOOK)
         elif m.kind == DO:
             if not typed:
-                await ears.silence(SOON)
+                await self._hush(SOON)
             await self._do(typed)
             return
         else:
@@ -181,6 +245,13 @@ class Companion:
         if not self.working and self._session is not None and said:
             self._session.watch(True)
 
+    async def _hush(self, seconds: float) -> None:
+        self._waiting = True
+        try:
+            await self.ears.silence(seconds)
+        finally:
+            self._waiting = False
+
     async def _beside(self, task: str, look: bool) -> str:
         """A word while the work goes on."""
         picture, about = await self._look() if look else (None, "")
@@ -198,8 +269,14 @@ class Companion:
     # ---------------------------------------------------------------------- work
     async def _do(self, typed: bool) -> None:
         if self.working and not typed:
-            self._session.brain.hear(self.talk.take())
+            words = self.talk.take()
+            if self.early:
+                self.early, self.doing = False, words
+                self._session.whole(words)
+            else:
+                self._session.brain.hear(words)
             return
+        self.early = False
         if self.working:  # typed: a new job replaces the running one
             self.stop()
             await asyncio.wait({self.job})
@@ -216,18 +293,23 @@ class Companion:
         self._told = time.monotonic()
         self.job = asyncio.create_task(self._work(s, self.doing, before))
 
-    async def _work(self, s, task: str, before: list[str]) -> None:
+    async def _work(self, s, task: str, before: list[str], early: bool = False) -> None:
         while task:
             await self.ready(s)
+            if early and self._halted:
+                return
+            if early and not self.early:
+                task = self.doing  # the whole sentence was there before it had begun
             try:
-                result = await s.run(task, before)
+                result = await s.run(task, before, **({"early": True} if early and self.early else {}))
             except Exception as exc:
                 self.out(f"task failed: {type(exc).__name__}: {exc}")
                 s.overlay.error("Something went wrong")
                 s.stuck = True
                 return
-            if result.summary:
+            if result.summary and not getattr(s, "_dropped", False):
                 self.talk.add("Freefall", result.summary)
+            early = False
             task, before = s.unheard, []  # an order that came as it was finishing
             s.unheard = ""
             self.doing = task or self.doing

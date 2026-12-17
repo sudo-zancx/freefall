@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from .act.shell import OwnShells
-from .brain.loop import RunResult, timing_table
+from .brain.loop import STILL, RunResult, timing_table
 
 FORGET_TOKENS = 30_000  # a conversation longer than this starts over before the next request
 CALL_HINT = ("You are on a call: the user speaks and their words reach you as text, "
@@ -39,6 +39,7 @@ class LiveSession:
         self.brain = None
         self._watch: asyncio.Task | None = None
         self._opened = self._told_call = False
+        self.half()
         self.stuck = False  # the last request ended going in circles
 
     # ------------------------------------------------------------------ life
@@ -159,6 +160,23 @@ class LiveSession:
     def stop(self, why: str = "Stop pressed") -> None:
         self.killswitch.trigger(why)
 
+    def half(self) -> None:
+        """A job is about to begin on half a sentence: nothing is known of the rest."""
+        self._begun = self._dropped = False
+        self._rest: str | None = None
+
+    def whole(self, text: str) -> None:
+        """The rest of the sentence a job was begun on has come."""
+        if self._begun:
+            self.brain.whole(text)
+        else:
+            self._rest = text
+
+    def drop(self) -> None:
+        """It was begun on half a sentence, and the whole one asks for something else."""
+        self._dropped = True
+        self.stop("the whole sentence asked for something else")
+
     async def glance(self) -> tuple[dict | None, str]:
         """The front window for a conversation about it: a picture and its words."""
         from .act.ax_table import LocalElements
@@ -176,7 +194,7 @@ class LiveSession:
         return self.provider._screen_part([f]), (f"On their screen now (the picture): {f.meta.get('focus') or 'an app'}" + (f", titled {quote(title)}" if title else "")
                                                  + (f". What it says:\n{words}" if words else "") + "\n\n")
 
-    async def run(self, text: str, before: list[str] | None = None, order: bool | None = True) -> RunResult:
+    async def run(self, text: str, before: list[str] | None = None, order: bool | None = True, early: bool = False) -> RunResult:
         """`before`: the conversation that led to this, as background. `order`: what
         a quick judgment took the words for. False: talk. Then nothing shows on
         screen and nothing on the Mac moves; the answer is in the result, and
@@ -188,10 +206,16 @@ class LiveSession:
             self._watch.cancel()
             await asyncio.gather(self._watch, return_exceptions=True)
             self._watch, brain._reading = None, False
+        if early and self._dropped:
+            return RunResult("stopped")
+        if early and self._rest:
+            text, early = self._rest, False
+        self._dropped = False
         tele = self._telemetry()
         brain.telemetry = tele
         brain.begin()
-        brain.order = order
+        self._begun = True
+        brain.order, brain.early = order, early
         brain.hints = self._opening()
         if before:
             brain.hints.append("What was said before:\n" + "\n".join(x[:400] for x in before))
@@ -202,16 +226,20 @@ class LiveSession:
         brain.print(f"task: {text}")
         result = RunResult("error")
         try:
-            result = await brain.run(text)
+            result = await brain.run(text + STILL if early else text)
         finally:
+            self._begun = brain.early = False
             self.executor.release_all()
             overlay.on_stop = None
-            self.talk.append((time.monotonic(), text, result.summary or result.status))
+            if not self._dropped:
+                self.talk.append((time.monotonic(), brain.task.split(STILL)[0] if early else text, result.summary or result.status))
             if brain.tasks.active() is not None:
                 brain.tasks.done(brain.tasks.active().id)
             tele.close()
         if order is False:
             pass  # the companion shows it when they have stopped speaking
+        elif self._dropped:
+            overlay.done()
         elif result.status in ("done", "asked"):
             overlay.done()
             if result.summary and result.summary != "done" and not brain.heard(result.summary):

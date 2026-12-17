@@ -8,6 +8,7 @@ written here is text for the user and is never read as commands.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from dataclasses import dataclass, field
@@ -38,6 +39,18 @@ Answer in this exact form: calling=yes|no telling=yes|no
 
 calling: do they speak TO a person or animal next to them or on the phone: a name or pet name called out, a greeting, an offer, a reply, a request to that person?
 telling: do they talk ABOUT somebody or something: what she said, what he did, what they remember, feel, want or plan?"""
+
+EARLY = """You are Freefall, a companion on the user's Mac. The user is in the middle of speaking: you get their words so far, and more will follow. Decide whether you can already begin.
+
+Answer in this exact form: order=yes|no start=yes|no
+
+order: are they telling or asking you, right now, to do something on the Mac or to find something out? Telling about themselves or others, wondering, wishing or asking for an opinion is no.
+start: is it already certain which app, website or search it begins with, whatever they say next? No when the name of it, or what to look for, may still be coming."""
+
+KIND = """You are Freefall, a companion on the user's Mac. The user is in the middle of speaking: you get their words so far, and more will follow. What kind of sentence is this going to be? Answer with one word:
+command   it tells or asks YOU to do something on the Mac now, or to find something out for them
+telling   it is about something: what they or others do, did, said, want some day, like or think
+question  it asks for a fact, an opinion or an explanation, or what would happen"""
 
 CHAT = """You are Freefall, a companion living on the user's Mac. You can see their screen and work on it for them whenever they tell you to: open apps and websites, click, type, scroll, search, play music, write documents. So never say that you cannot see, click, open or do things on the Mac, or that you are only here to chat. Right now you are having a conversation, and nothing on the Mac happens because of what you write here.
 
@@ -141,6 +154,14 @@ class Conversation:
         if not re.search(r"order\W{0,3}[=:]", said.lower()):  # no answer in time, or it began to chat: that is no judgment
             said = await self._one(JUDGE, view + "\n\nYour judgment, only in this form: complete=yes|no me=yes|no order=yes|no screen=yes|no", 24)
         return read_moment(said, typed, over=quiet >= LONG)
+
+    async def can_begin(self, words: str) -> bool:
+        """They are still speaking: is it already certain what it starts with?"""
+        view = f"{self.so_far(8)}\nUser (still speaking): {words} ...".strip()
+        # Two questions apart from each other: either alone took "I always open Notes when" for an order.
+        k, kind = await asyncio.gather(self._one(EARLY, view, 14), self._one(KIND, view, 4))
+        k = k.lower()
+        return "command" in kind.lower() and bool(re.search(r"order\s*=\s*yes", k) and re.search(r"start\s*=\s*yes", k))
 
     async def my_turn(self, quiet: float = 0.0) -> bool:
         """Do they want to hear something now, or would a good listener let them go on?

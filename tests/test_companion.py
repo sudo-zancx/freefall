@@ -21,7 +21,7 @@ def mate(monkeypatch):
     monkeypatch.setattr(companion, "LONG", 0.8)
     monkeypatch.setattr(talk, "LONG", 0.8)
     monkeypatch.setattr(companion, "READING", 0.2)
-    st = SimpleNamespace(judge={}, turn="freefall", act=False, who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[])
+    st = SimpleNamespace(judge={}, turn="freefall", act=False, who="calling=yes telling=no", answer="Tell me more.", shown=[], ran=[], heard=[], stops=0, hold=None, asked=[], begins=[], over=[], whole=[], drops=0, early=[], kind="command")
 
     async def ask(messages, timeout=4.0, max_tokens=8, effort=""):
         system, user = messages[0]["content"], messages[1]["content"]
@@ -30,6 +30,11 @@ def mate(monkeypatch):
             return st.judge.get(newest, CHAT_)
         if system == talk.WHO:
             return st.who
+        if system == talk.EARLY:
+            st.over.append(user.split("(still speaking): ")[-1].removesuffix(" ..."))
+            return "order=yes start=yes" if any(x in user for x in st.begins) else "order=yes start=no"
+        if system == talk.KIND:
+            return st.kind
         if system == talk.TURN:
             return st.turn
         st.asked.append(user)
@@ -44,13 +49,24 @@ def mate(monkeypatch):
             st.stops += 1
             st.hold and st.hold.set()
 
+        def half(self):
+            pass
+
+        def whole(self, words):
+            st.whole.append(words)
+
+        def drop(self):
+            st.drops += 1
+            st.hold and st.hold.set()
+
         def watch(self, _on):
             pass
 
         async def glance(self):
             return {"type": "image_url"}, "a window\n"
 
-        async def run(self, task, before=None, order=True):
+        async def run(self, task, before=None, order=True, early=False):
+            st.early.append(early)
             if order is False:  # talk: nothing may move, and it can find that it was an order
                 st.asked.append(task)
                 return SimpleNamespace(status="act" if st.act else "done", summary="" if st.act else st.answer)
@@ -302,5 +318,152 @@ def test_an_order_taken_for_talk_is_done_after_all(mate):
         speak(m, "Play a song from my favourites.")
         await asyncio.sleep(0.4)
         assert [t for t, _b in mate.ran] == ["Play a song from my favourites."] and not mate.shown
+
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------ while they speak
+async def begin(m, *growing):
+    if not m.ears.hearing:
+        m.ears.voice(True)
+    for text in growing:
+        m.hears(text)
+        await asyncio.sleep(0.06)
+
+
+def test_it_begins_while_they_are_still_speaking(mate):
+    async def go():
+        mate.begins, mate.hold = ["open Notes"], asyncio.Event()
+        mate.judge["Open Notes and write a list."] = ORDER
+        m = mate.make()
+        await begin(m, "open")
+        await asyncio.sleep(0.05)
+        assert not mate.over  # one word says nothing, and the last one may still grow
+        await begin(m, "open Notes and")
+        assert not mate.ran  # the next words have to bear it out
+        await begin(m, "open Notes and write")
+        assert mate.ran == [("open Notes and", [])] and mate.early == [True] and m.ears.hearing
+        await begin(m, "open Notes and write a list")
+        m.ears.voice(False)
+        m.says(Said("Open Notes and write a list."))
+        await asyncio.sleep(0.3)
+        assert mate.whole == ["Open Notes and write a list."] and len(mate.ran) == 1 and not mate.drops
+        assert m.doing == "Open Notes and write a list." and not m.early
+
+    asyncio.run(go())
+
+
+def test_what_is_not_certain_yet_is_not_begun(mate):
+    async def go():
+        m = mate.make()
+        await begin(m, "can you look up the")
+        await asyncio.sleep(0.1)
+        assert mate.over == ["can you look up"] and not mate.ran
+
+    asyncio.run(go())
+
+
+def test_a_sentence_that_ends_as_something_else_calls_it_off_quietly(mate):
+    async def go():
+        mate.begins, mate.hold = ["open Safari"], asyncio.Event()
+        m = mate.make()  # the whole sentence is judged as talk
+        await begin(m, "open Safari is", "open Safari is what")
+        await asyncio.sleep(0.05)
+        assert len(mate.ran) == 1
+        m.ears.voice(False)
+        m.says(Said("Open Safari is what she always says."))
+        await asyncio.sleep(0.4)
+        assert mate.drops == 1 and not m.working and mate.shown == ["Tell me more."] and not mate.whole
+
+    asyncio.run(go())
+
+
+def test_stop_while_it_has_only_begun(mate):
+    async def go():
+        mate.begins, mate.hold = ["open Notes"], asyncio.Event()
+        m = mate.make()
+        await begin(m, "open Notes and", "open Notes and then")
+        await asyncio.sleep(0.05)
+        assert m.hears("open Notes no stop")
+        m.ears.voice(False)
+        m.says(Said("Open Notes, no, stop."))
+        await asyncio.sleep(0.2)
+        assert mate.stops == 1 and not m.working and not m.early
+
+    asyncio.run(go())
+
+
+def test_words_that_never_come_call_it_off(mate):
+    async def go():
+        mate.begins, mate.hold = ["open Notes"], asyncio.Event()
+        m = mate.make()
+        await begin(m, "open Notes and", "open Notes and then")
+        assert m.working
+        m.ears.voice(False)
+        await asyncio.sleep(2.2)
+        assert mate.drops == 1 and not m.working
+
+    asyncio.run(go())
+
+
+def test_the_whole_sentence_before_it_had_begun(mate):
+    async def go():
+        mate.begins = ["open Notes"]
+        mate.judge["Open Notes now please."] = ORDER
+        m = mate.make()
+        gate = asyncio.Event()
+
+        async def ready(_s):
+            await gate.wait()
+
+        m.ready = ready
+        await begin(m, "open Notes now", "open Notes now please")
+        await asyncio.sleep(0.05)
+        assert m.working and not mate.ran
+        m.ears.voice(False)
+        m.says(Said("Open Notes now please."))
+        await asyncio.sleep(0.2)
+        gate.set()
+        await asyncio.sleep(0.1)
+        assert [t for t, _b in mate.ran] == ["Open Notes now please."] and mate.early == [False]
+
+    asyncio.run(go())
+
+
+def test_the_second_piece_of_a_sentence_can_begin_too(mate):
+    async def go():
+        mate.begins, mate.hold = ["open Notes"], asyncio.Event()
+        mate.judge["Hey Freefall"] = BROKEN
+        m = mate.make()
+        speak(m, "Hey Freefall")
+        await asyncio.sleep(0.1)
+        await begin(m, "open Notes and", "open Notes and write")
+        await asyncio.sleep(0.1)
+        assert [t for t, _b in mate.ran] == ["Hey Freefall open Notes and"]
+
+    asyncio.run(go())
+
+
+def test_an_order_the_next_words_do_not_bear_out_is_not_begun(mate):
+    async def go():
+        mate.begins = ["open Notes"]
+        m = mate.make()
+        m.ears.voice(True)
+        m.hears("she said open Notes and")
+        await asyncio.sleep(0.02)
+        mate.kind = "telling"
+        await begin(m, "she said open Notes and then", "she said open Notes and then nothing")
+        assert len(mate.over) >= 2 and not mate.ran
+
+    asyncio.run(go())
+
+
+def test_a_story_is_not_begun_on(mate):
+    async def go():
+        mate.begins, mate.kind = ["open Notes"], "telling"
+        m = mate.make()
+        await begin(m, "I always open Notes when")
+        await asyncio.sleep(0.1)
+        assert mate.over and not mate.ran
 
     asyncio.run(go())
