@@ -358,13 +358,16 @@ def build_context(
         lines.append("Tasks:\n" + tasks_summary)
     if notes:
         lines.append("Notes: " + " | ".join(notes[-5:]))
-    screen = f"Screenshot: {frame.width}x{frame.height} px"
-    if d is not None:
-        unit = "px" if sys.platform == "win32" else "pt"
-        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} {unit})"
-    screen += f", captured at t={frame.t:.2f}s"
     if grid:
-        screen += "; write every X Y on the 0-1000 grid"
+        # No pixel sizes on the grid: a model shown "1512x982" drifts into
+        # answering in those pixels instead of 0-1000.
+        screen = f"Screenshot captured at t={frame.t:.2f}s; write every X Y on the 0-1000 grid"
+    else:
+        screen = f"Screenshot: {frame.width}x{frame.height} px"
+        if d is not None:
+            unit = "px" if sys.platform == "win32" else "pt"
+            screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} {unit})"
+        screen += f", captured at t={frame.t:.2f}s"
     lines.append(screen)
     if cursor_px is not None:
         cx, cy = cursor_px

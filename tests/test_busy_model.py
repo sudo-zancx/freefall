@@ -84,3 +84,23 @@ def test_an_event_tap_slow_to_start_on_a_busy_mac_is_waited_for(monkeypatch):
     mon = interrupt.UserInputMonitor(KillSwitch(), on_user_input=lambda _k: None, on_kill=lambda: None)
     monkeypatch.setattr(mon, "_run", lambda: (time.sleep(2.5), mon._ready.set()))
     assert mon.start().error is None
+
+
+def test_qwen_points_on_the_grid_and_grid_prompts_carry_no_pixel_size():
+    from freefall.brain.prompt import build_context
+    from freefall.commands import NORM1000, PIXELS, model_space
+    from freefall.types import DisplayGeometry, Frame
+
+    assert model_space("qwen4-hq") == model_space("Qwen4-35B-A3B") == model_space("gemini-2.5") == NORM1000
+    assert model_space("gpt-5") == PIXELS
+    f = Frame(b"", 1512, 982, 1.0, seq=1, display=DisplayGeometry(1, 0, 0, 1512, 982, 2.0))
+    ctx = dict(task="click OK", frame=f, turn=1, max_turns=5, held="", confirmed=[], feedback=[])
+    grid = build_context(**ctx, space="norm1000")
+    assert "1512" not in grid and "982" not in grid and "0-1000 grid" in grid
+    assert "1512x982 px" in build_context(**ctx, space="pixels")
+
+
+def test_older_qwen_still_answers_in_pixels():
+    from freefall.commands import NORM1000, PIXELS, model_space
+
+    assert [model_space(m) for m in ("qwen2.5vl", "Qwen2-VL-7B", "qwen3-vl-8b", "qwen4-fast")] == [PIXELS, PIXELS, NORM1000, NORM1000]
