@@ -1,0 +1,88 @@
+"""expect "text": the steps after it wait for the window to show it, and a done after it stands without another turn."""
+import asyncio
+
+import pytest
+from test_video_session import brain_on, live, video_provider  # noqa: F401
+
+import freefall.brain.loop as loop
+from freefall.commands import parse_line
+from freefall.elements import ElementTable
+
+
+def test_text_compares_without_case_quotes_or_thousands_separators():
+    assert loop.shown_form("5888") in loop.shown_form("Display = 5,888")
+    assert loop.shown_form("Alan Turing") in loop.shown_form("ALAN  TURING – Wikipedia")
+    assert loop.shown_form("Don't Save") in loop.shown_form("Don’t Save")
+    assert loop.shown_form("12,5") not in loop.shown_form("1250")  # a decimal comma is no separator
+
+
+def test_expect_is_a_line_of_its_own():
+    cmd = parse_line('expect "Alan Turing - Wikipedia"')
+    assert cmd.verb == "expect" and cmd.args["text"] == "Alan Turing - Wikipedia"
+    assert parse_line('expect ""').reason
+
+
+class Window:
+    """The front window as its accessibility tree reads: one text, changed by what is typed."""
+
+    def __init__(self, text=""):
+        self.text, self.reads = text, 0
+
+    async def wait_for(self, seq, width, height, timeout=0.3):
+        self.reads += 1
+        return ElementTable("t", seq, width, height, {1: {"role": "AXStaticText", "value": self.text}})
+
+
+def calculator(live, replies, shows="5,888", **cfg):
+    _, state = live
+    state["replies"] = replies
+    brain, backend, show = brain_on(video_provider(), text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False,
+                                    app_response_timeout_s=0.05, **cfg)
+    brain.cfg.dry_run = False
+    window = Window("0")
+    brain.elements = window
+    real = backend.post
+
+    def post(e):
+        real(e)
+        if e.kind == "key_up":  # return: the sum comes up a moment later
+            async def later():
+                await asyncio.sleep(0.2)
+                window.text = shows
+                show((10, 10, 10))
+            asyncio.get_running_loop().create_task(later())
+
+    backend.post = post
+    return brain, backend, window
+
+
+def test_a_done_after_a_seen_expect_ends_the_task_in_one_turn(live):
+    brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\ndone "128 times 46 is 5,888."\n', 'done "again"\n'])
+    result = asyncio.run(brain.run("work out 128 times 46"))
+    assert result.status == "done" and result.turns == 1, (result, brain.confirmed, brain.feedback)
+    assert result.summary == "128 times 46 is 5,888." and 'saw "5888"' in brain.confirmed
+
+
+def test_steps_after_an_expect_wait_for_it(live):
+    brain, backend, window = calculator(live, ['type "128*46"\npress return\nexpect "5888"\npress cmd+c\ndone "copied"\n', 'done "again"\n'])
+    asyncio.run(brain.run("work out 128 times 46 and copy it"))
+    copied = next(i for i, e in enumerate(backend.posted) if e.kind == "key_down" and "c" in e.describe())
+    returned = next(i for i, e in enumerate(backend.posted) if e.kind == "key_down" and "return" in e.describe())
+    assert copied > returned and window.reads >= 2  # it looked until 5,888 was there, then went on
+
+
+def test_an_expect_that_never_shows_stops_the_reply_and_says_what_is_there(live, monkeypatch):
+    monkeypatch.setattr(loop, "EXPECT_S", 0.6)
+    monkeypatch.setattr(loop, "EXPECT_STILL_S", 0.4)
+    brain, backend, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\npress cmd+c\ndone "copied"\n', 'done "it shows 5,880"\n'], shows="5,880")
+    result = asyncio.run(brain.run("work out 128 times 46 and copy it"))
+    assert result.turns == 2 and result.summary == "it shows 5,880", (result, brain.confirmed)
+    assert 'expect "5888" (not seen)' in brain.confirmed and any("press cmd+c" in x and "skipped" in x for x in brain.confirmed)
+    assert not any(e.kind == "key_down" and "c" in e.describe() and "cmd" in e.describe() for e in backend.posted)
+
+
+def test_an_expect_with_nothing_done_before_it_only_checks(live):
+    brain, _, window = calculator(live, ['expect "Calculator"\ndone "it is open"\n', 'done "again"\n'])
+    window.text = "Calculator"
+    result = asyncio.run(brain.run("is calculator open?"))
+    assert result.turns == 1 and window.reads == 2  # the turn's own read and one look: no waiting

@@ -52,6 +52,29 @@ from ..act.webpage import changes, open_choices  # noqa: E402
 PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
 STILL = " ... (They are still speaking: these are only their first words, and the whole sentence comes next. Begin with what is certain already, such as opening the app, page or search they named. Leave the rest.)"
 BLIND_S = 1.0  # the capture confirms what is on screen 20 times a second; after this long without, nobody knows
+EXPECT_S = 8.0  # the longest an expected text is waited for after a step: a page or an app on a slow day
+EXPECT_STILL_S = 1.5  # a window that has stood still this long without it will not show it by itself
+
+
+def shown_form(text: str) -> str:
+    """Text as compared for expect: case, curly quotes, dashes, spacing and
+    thousands separators ("5,888" is "5888") do not count."""
+    s = text.casefold().translate(str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " ", "\u202f": " "}))
+    s = re.sub(r"(?<=\d)[, ](?=\d{3}(?!\d))", "", s)
+    return " ".join(s.split())
+
+
+def window_words(table, focus: str = "") -> str:
+    """Everything the front window says: app, title, controls with their values, the page."""
+    if table is None:
+        return focus
+    parts = [focus, getattr(table, "title", "") or ""]
+    for el in table.elements.values():
+        parts += [str(el.get(k) or "") for k in ("title", "label", "description", "value", "help", "placeholder")]
+    parts += [getattr(table, "page", "") or "", "\n".join(getattr(table, "doc", ()) or ())]
+    return "\n".join(p for p in parts if p)
+
+
 ANSWER_S = 0.4  # apps answer a step within about 0.2 s; one that takes longer is noticed while the model writes
 
 
@@ -249,6 +272,8 @@ class Brain:
         self._seen_view = None  # (app pid, frame size) the model last saw a picture of
         self._last_reply: str | None = None
         self._acted_unseen = False  # an action ran this turn; its result is not in any frame the model has read
+        self._seen_ok = False  # an expect after the last action of this reply was seen: its done needs no other look
+        self._since_expect: set[str] = set()  # what this reply did since its last expect
         self._last_dispatch_t: float | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
@@ -741,6 +766,14 @@ class Brain:
                 assessment.cancel()
             return
         self._turn_verbs.add(cmd.verb)
+        if cmd.verb == "expect":
+            if assessment is not None:
+                assessment.cancel()
+            if self._batch_failed:
+                self.confirmed.append(f"{cmd.as_written} (skipped: an earlier step failed)")
+                return
+            await self._expect(cmd.args["text"])
+            return
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
@@ -793,7 +826,7 @@ class Brain:
             self._claimed = True
             again = self._held_done is not None and self._held_done == cmd.args["text"]
             self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
-            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and self._blind_dones < 3:
+            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not self._seen_ok and self._blind_dones < 3:
                 self._blind_dones += 1  # each reply acts again and claims again: after three looks it stands
                 # The model has not seen what its last actions did. Take the
                 # claim as a plan, not a fact: one more look decides.
@@ -803,7 +836,7 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
-            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and await self._moved_on(frame):
+            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and await self._moved_on(frame):
                 self.print("  done held: the screen went on changing after the look it rests on")
                 self._wants_look = True
                 self.feedback.append("Since you looked, your last step has taken effect and the window has changed. Look at it as it is now. If it shows what was asked for, write done "
@@ -915,6 +948,8 @@ class Brain:
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
             self._acted_unseen = self._acted_unseen or cmd.verb != "glide"
+            self._seen_ok = False
+            self._since_expect.add(cmd.verb)
         # The gate reads these lines as context, so no words of an error go in: one
         # that lists a "Delete" button or says "password" makes every later step look risky.
         status = "ok" if res.error is None else "failed" if self.cfg.text_turns else f"error: {res.error}"
@@ -1318,6 +1353,7 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         self._acted_unseen = False  # this turn reads the screen as it is now
+        self._seen_ok, self._since_expect = False, set()
         ahead_seq = getattr(self.provider, "_pending_seq", 0) if getattr(self.provider, "_pending", None) else 0
         # The user has just spoken into a running task: their words go out at once, with what
         # the model knows of the screen. Reading a page first would make them wait seconds.
@@ -1831,6 +1867,51 @@ class Brain:
         if len(rect) != 4:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
+
+    async def _expect(self, text: str) -> None:
+        """Wait until the front window shows `text`. Steps written after it run the moment it
+        is there; when it does not come, they do not run and the model is told what is there."""
+        want = shown_form(text)
+        acted = bool(self._since_expect)
+        self._since_expect = set()
+        if self.cfg.dry_run or self.elements is None or not hasattr(self.elements, "wait_for"):
+            self.confirmed.append(f"expect {quote(text)} (not checked)")
+            return
+        if self.overlay and acted:
+            self.overlay.label("Working", f"waiting for {text[:40]}")
+        start = self.clock.now()
+        table, focus, seen = None, "", False
+        while True:
+            frame = self.ring.newest()
+            if frame is not None:
+                table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+                focus = str((frame.meta or {}).get("focus") or "")
+                if want in shown_form(window_words(table, focus)):
+                    seen = True
+                    break
+            now = self.clock.now()
+            still = now - max(getattr(self.ring, "last_changed_t", None) or start, self._last_dispatch_t or start)
+            if (not acted or now - start >= EXPECT_S or still >= EXPECT_STILL_S and now - start >= EXPECT_STILL_S
+                    or self._spoke or self.killswitch.stopped or self.interrupted.is_set()):
+                break
+            await asyncio.sleep(0.08)
+        ms = 1000 * (self.clock.now() - start)
+        self._log("expect", text=text, seen=seen, ms=round(ms))
+        if seen:
+            self._seen_ok = True
+            self.print(f"  expect seen after {ms:.0f} ms: {text[:60]}")
+            self.confirmed.append(f"saw {quote(text)}")
+            self._reports.append(f"The window showed {quote(text)}.")  # what a done may say from here on
+            return
+        if self._spoke or self.killswitch.stopped or self.interrupted.is_set():
+            return
+        self._batch_failed = self._wants_look = True
+        title = getattr(table, "title", "") or ""
+        self.print(f"  expect not seen after {ms:.0f} ms: {text[:60]}")
+        self.confirmed.append(f"expect {quote(text)} (not seen)")
+        self.feedback.append(f"You expected {quote(text)}, but {'after ' + format(ms / 1000, '.1f') + ' s ' if acted else ''}the window does not show it: "
+                             f"{focus or 'the front app'}{', titled ' + quote(title) if title else ''}. The steps after it did not run. "
+                             "Look at what is there: did a step miss, is it still loading, or does it say it in other words?")
 
     async def _moved_on(self, frame: Frame) -> bool:
         """Has the window changed since `frame`, the one a done was written from?

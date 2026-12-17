@@ -37,7 +37,7 @@ INK_VERBS = {"circle", "arrow", "highlight", "clear"}
 MARK_VERBS = {"circle", "underline", "arrow", "highlight", "sticky"}  # `circle "text on screen" "note"`: drawn around what it names
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "plan", "tick", "glide", "pace", "close", "select", "place", "find",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "open", "ink", "think", "plan", "tick", "glide", "pace", "close", "select", "place", "find", "expect",
 } | INK_VERBS | MARK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -63,7 +63,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight"}
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 PACES = {"fast": 0.4, "normal": 1.0, "careful": 1.5}  # how long movements take, against normal
-STRING_VERBS = {"type", "say", "done", "note", "think", "plan", "tick", "pace", "close", "point", "open", "select", "find"}
+STRING_VERBS = {"type", "say", "done", "note", "think", "plan", "tick", "pace", "close", "point", "open", "select", "find", "expect"}
 PLACES = ("left", "right", "top", "bottom", "full", "center")
 MAX_WAIT_MS = 10_000
 MAX_TYPE_CHARS = 2_000
@@ -506,6 +506,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         text = _unquote(rest)
         if verb == "pace" and text.strip().lower() not in PACES:
             return bad("pace is fast, normal or careful")
+        if verb == "expect" and not (text.strip() and len(text) <= 120):
+            return bad("expect needs a short text the window will show, such as a title or a result")
         if verb == "find" and not (text.strip() and len(text) <= 120):
             return bad("find needs a word or two to look for")
         if verb == "select" and not 0 < len(text) <= 2000:
