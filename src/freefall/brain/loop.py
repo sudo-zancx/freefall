@@ -868,7 +868,7 @@ class Brain:
                 self.feedback.append(
                     f"You wrote done with {', '.join(wrong)}, but the front window does not show that. Read the texts it "
                     "shows now (find looks through all of a page). If the result is not what the task needs, do it again correctly; else write done with what it shows.")
-            elif (not again or self._looking is not None) and (wrong := await self._second_look(cmd.args["text"])):
+            elif not self._seen_ok and (not again or self._looking is not None) and (wrong := await self._second_look(cmd.args["text"])):
                 self.print(f"  done held, on a second look: {wrong}")
                 self._wants_look = True
                 self.feedback.append(f"You were about to say you are done. Somebody who looked at the window with fresh eyes says: {wrong} Look for yourself. If they are right, put it right; if not, write the same done again.")

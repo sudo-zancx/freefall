@@ -86,3 +86,11 @@ def test_an_expect_with_nothing_done_before_it_only_checks(live):
     window.text = "Calculator"
     result = asyncio.run(brain.run("is calculator open?"))
     assert result.turns == 1 and window.reads == 2  # the turn's own read and one look: no waiting
+
+
+def test_a_done_on_a_seen_expect_needs_no_second_look(live):
+    seen, _ = live
+    brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\ndone "5,888"\n'])
+    brain.order = True  # an order: a done after work would otherwise get fresh eyes
+    asyncio.run(brain.run("work out 128 times 46"))
+    assert not [b for b in seen if not b["stream"] and "about to say" in str(b["messages"])]
