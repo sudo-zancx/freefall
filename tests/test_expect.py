@@ -145,3 +145,30 @@ def test_a_reply_the_server_cuts_off_runs_only_its_whole_lines_and_is_not_rememb
     said = [t["content"] for t in brain.provider._turns if t.get("role") == "assistant"]
     assert not any(x.rstrip().endswith("done") for x in said), said  # the half reply is not in the conversation
     assert 'done "128*46"' not in brain.confirmed and not any(x.startswith("done") for x in brain.confirmed[:2])
+
+
+def test_a_reply_broken_off_for_the_user_keeps_only_what_ran(live):
+    brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\ndone "5,888"\n', 'done "5,888"\n'])
+    real = brain.provider.stream
+
+    async def stream(messages, **kw):  # line by line, and the user takes the keyboard after the first
+        text = "".join([c async for c in real(messages, **kw)])
+        for i, line in enumerate(text.splitlines(keepends=True)):
+            if i == 1 and not brain.provider._turns[2:]:
+                await asyncio.sleep(0.1)
+                brain.interrupted.set()
+            yield line
+            await asyncio.sleep(0.05)
+
+    brain.provider.stream = stream
+    brain.user_idle = lambda: 9.0
+    asyncio.run(brain.run("work out 128 times 46"))
+    first = next(t["content"] for t in brain.provider._turns if t.get("role") == "assistant")
+    assert first == 'type "128*46"', first
+
+
+def test_a_done_without_words_after_work_is_asked_for_words(live):
+    brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\ndone\n', 'done "5,888"\n'])
+    brain.order = True
+    result = asyncio.run(brain.run("work out 128 times 46"))
+    assert result.summary == "5,888" and result.turns == 2, result

@@ -272,6 +272,7 @@ class Brain:
         self._seen_view = None  # (app pid, frame size) the model last saw a picture of
         self._last_reply: str | None = None
         self._acted_unseen = False  # an action ran this turn; its result is not in any frame the model has read
+        self._empty_dones = 0
         self._seen_ok = False  # an expect after the last action of this reply was seen: its done needs no other look
         self._since_expect: set[str] = set()  # what this reply did since its last expect
         self._last_dispatch_t: float | None = None
@@ -568,7 +569,7 @@ class Brain:
         self._outdated, self._view_moved, self._spot_moved, self._let_by = "", 0, 0, None
         self._unanswered = False
         self._backs = self._no_gain = self._back_turn = 0
-        self._looks = 0
+        self._looks = self._empty_dones = 0
         self._page_read = self._recalled = self._claimed = False
         self._asked_where = False
         self._reports: list[str] = []  # what steps reported back: as good as seen
@@ -846,6 +847,10 @@ class Brain:
             elif not self.confirmed and (len(self.task) > 120 or not cmd.args["text"].strip() and not self.said and not self.cfg.dry_run and self.cfg.text_turns) and not again:
                 self.print("  done held: nothing has been done for this request")
                 self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
+            elif not cmd.args["text"].strip() and self.confirmed and self.order is not False and self._empty_dones < 2:
+                self._empty_dones += 1  # a done that says nothing tells the user nothing
+                self.print("  done held: it says nothing")
+                self.feedback.append("You wrote done without words. Look at the window and write done with what it shows: the answer, or what you did.")
             elif (left := [x for x, ok in self.plan if not ok]) and not again:
                 self.print(f"  done held: {len(left)} step(s) of the plan open")
                 self.feedback.append("You wrote done, but your plan still has open: " + "; ".join(left[:6])
@@ -1752,6 +1757,9 @@ class Brain:
                 held = next((i for i, x in enumerate(kept) if x in (self._outdated, self._outdated_raw)), len(kept) - 1)
                 kept = kept[:held + 1]
             turns[-1] = {"role": "assistant", "content": "\n".join(kept)}
+        if stopped and not over and not self._outdated and (turns := getattr(self.provider, "_turns", None)) and turns[-1].get("role") == "assistant":
+            # Broken off for the user: what ran stays, the half line after it would be copied (a bare done).
+            turns[-1] = {"role": "assistant", "content": "\n".join(kept) or "(stopped here: the user used the mouse or keyboard)"}
         self._tried[view] = self._tried.get(view, 0) + 1
         # The same words on a picture that has moved on is not repeating itself, up to a point.
         moved = differs(self._glimpse, self._tried_at.get(view, b"")) if view in self._tried_at else False
