@@ -1697,7 +1697,11 @@ class Brain:
                     parser.feed(chunk)
                 if over or ended or self._outdated:
                     break
-            if not over and not stopped and not self._outdated:
+            cut = getattr(getattr(self.provider, "timing", None), "cut", False)
+            if cut:
+                self.print(f"reply cut off by the connection: {parser.buffer.strip()[:60]!r} not run")
+                self.feedback.append("The connection to you broke off in the middle of your last reply: only its whole lines ran. Look at where things are and write the rest again.")
+            if not over and not stopped and not self._outdated and not cut:
                 handle(parser.flush(), self.clock.now(), line_start)
             queue.put_nowait(None)
             await disp_task

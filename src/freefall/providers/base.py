@@ -54,6 +54,7 @@ class StreamTiming:
     done_at: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cut: bool = False  # the server ended the stream without saying the reply was over
 
     def mark_headers(self) -> None:
         if self.headers_at is None:

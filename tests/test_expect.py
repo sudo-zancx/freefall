@@ -124,3 +124,24 @@ def test_a_page_still_loading_pictures_is_the_page_a_done_was_written_from(live)
     brain.table.page = ""  # an app, not a page: a late change may be a step taking effect
     brain.elements = Page("Ada Lovelace - Wikipedia", "Born 1815")
     assert not asyncio.run(brain._same_page("She was born in 1815."))
+
+
+def test_a_reply_the_server_cuts_off_runs_only_its_whole_lines_and_is_not_remembered(live, monkeypatch):
+    import json
+
+    import httpx
+    import test_video_session as tv
+
+    def cut(text, cached=0):  # the connection closes: no finish reason, no usage
+        body = f"data: {json.dumps({'choices': [{'delta': {'content': text}}]})}\n\n"
+        return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+    real = tv.sse
+    calls = []
+    monkeypatch.setattr(tv, "sse", lambda text, cached=0: (calls.append(text), cut(text) if len(calls) == 1 else real(text))[1])
+    brain, backend, _ = calculator(live, ['type "128*46"\ndone', 'press return\nexpect "5888"\ndone "5,888"\n'])
+    result = asyncio.run(brain.run("work out 128 times 46"))
+    assert result.turns == 2 and result.summary == "5,888", (result, brain.confirmed)
+    said = [t["content"] for t in brain.provider._turns if t.get("role") == "assistant"]
+    assert not any(x.rstrip().endswith("done") for x in said), said  # the half reply is not in the conversation
+    assert 'done "128*46"' not in brain.confirmed and not any(x.startswith("done") for x in brain.confirmed[:2])

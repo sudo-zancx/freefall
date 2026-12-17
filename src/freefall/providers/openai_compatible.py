@@ -364,6 +364,7 @@ class OpenAICompatibleProvider:
         payload, video_turn, video_seq = self._request(messages, images, max_tokens)
         reply: list[str] = []
         self._streaming = True
+        over = False  # the server said the reply ended (a finish reason or the usage)
         try:
             async for ev in sse_json(
                 f"{self.base_url}/chat/completions",
@@ -377,6 +378,7 @@ class OpenAICompatibleProvider:
                     msg = err.get("message", "") if isinstance(err, dict) else str(err)
                     raise ProviderError(f"{self.vendor} error: {redact(msg)[:200]}")
                 for choice in ev.get("choices") or []:
+                    over = over or bool(choice.get("finish_reason"))
                     text = (choice.get("delta") or {}).get("content")
                     if text:
                         self.timing.mark_token()
@@ -384,17 +386,21 @@ class OpenAICompatibleProvider:
                         yield text
                 usage = ev.get("usage")
                 if usage:
+                    over = True
                     self.timing.input_tokens = usage.get("prompt_tokens")
                     self.timing.output_tokens = usage.get("completion_tokens")
                     details = usage.get("prompt_tokens_details") or {}
                     self.cached_tokens = details.get("cached_tokens")
+            # The connection closed in the middle of a reply: what came is not what the model meant to
+            # say, and remembered it would be copied (a bare "done" turn after turn).
+            self.timing.cut = bool(reply) and not over
         finally:
             # Remember the turn once the model has answered any of it, also
             # when the brain stops reading early (a replan): the server has
             # the clip in its cache either way, and the next turn builds on it.
             self._streaming = False
             said = clean_reply("".join(reply))
-            if video_turn is not None and said:
+            if video_turn is not None and said and not self.timing.cut:
                 self._turns += [video_turn, {"role": "assistant", "content": said}]
                 self._last_seq = max(self._last_seq, video_seq)
                 self._pending = []
