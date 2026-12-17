@@ -18,6 +18,9 @@ from .quartz import OUR_TAG
 ESC_KEYCODE = 0x1B if sys.platform == "win32" else 53
 
 
+STARTUP_S = 12.0  # how long the event tap may take to start
+
+
 class UserInputMonitor:
     def __init__(
         self,
@@ -127,7 +130,9 @@ class UserInputMonitor:
     def start(self) -> "UserInputMonitor":
         self._thread = threading.Thread(target=self._run, name="freefall-input-tap", daemon=True)
         self._thread.start()
-        if not self._ready.wait(2.0):
+        # A Mac busy with a local model can take several seconds to hand out an event tap;
+        # given up on after 2 s, Freefall refused all work on a machine where it was fine.
+        if not self._ready.wait(STARTUP_S):
             self.error = "input monitor startup timed out"
         return self
 

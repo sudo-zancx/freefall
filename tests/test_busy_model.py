@@ -73,3 +73,14 @@ def test_turns_and_long_questions_carry_the_turn_body_short_ones_go_as_they_are(
     asked = [b for b in seen if not b["stream"] and b["max_tokens"] in (24, 400)]
     assert streamed and all(b.get("x_router_passthrough") for b in streamed)
     assert [b.get("x_router_passthrough") for b in asked] == [None, True]
+
+
+def test_an_event_tap_slow_to_start_on_a_busy_mac_is_waited_for(monkeypatch):
+    import time
+
+    from freefall.act import interrupt
+    from freefall.safety.killswitch import KillSwitch
+
+    mon = interrupt.UserInputMonitor(KillSwitch(), on_user_input=lambda _k: None, on_kill=lambda: None)
+    monkeypatch.setattr(mon, "_run", lambda: (time.sleep(2.5), mon._ready.set()))
+    assert mon.start().error is None
