@@ -900,7 +900,7 @@ async def _companion(args, cfg: Config) -> int:
             s.watch(False)
             await fresh()
 
-    mate = Companion(provider.ask, here, fit, overlay.say)
+    mate = Companion(provider.ask, here, fit, overlay.say, label=overlay.label)
     ms = await fresh()
     if ms:
         await SafetyGuard(provider.ask).ready()

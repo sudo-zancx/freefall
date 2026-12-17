@@ -11,7 +11,9 @@ from ..config import _is_loopback
 from ..redact import redact
 from .base import ProviderError, StreamTiming
 
-DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+# read: the longest silence inside a reply. A busy local model can be quiet for well over a minute
+# before its first word, and a turn given up on loses its task.
+DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
 USER_AGENT = "freefall/0.1"
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to

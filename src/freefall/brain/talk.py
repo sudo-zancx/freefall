@@ -67,6 +67,7 @@ class Moment:
 
     kind: str = WAIT
     mine: bool = True  # said to Freefall, not to somebody else
+    lost: bool = False  # the model gave no answer at all, however long it was given
 
 
 def read_moment(said: str, typed: bool = False, over: bool = False) -> Moment:
@@ -94,6 +95,9 @@ class Conversation:
     lines: list[tuple[float, str, str]] = field(default_factory=list)  # when, who, what
     pending: list[str] = field(default_factory=list)  # said by the user and not answered yet
     most: int = 40
+    # How long a question that decides what happens to their words may take. A busy model
+    # answers in half a minute; given up on, the words were dropped as if never said.
+    patience: float = 90.0
 
     def heard(self, text: str) -> None:
         self.pending.append(text)
@@ -141,18 +145,21 @@ class Conversation:
         out += f"\nUser: {self.words}"
         return out.strip() + (f"\n(silent for {quiet:.0f} seconds now)" if quiet >= 1.5 else "")
 
-    async def _one(self, question: str, view: str, room: int) -> str:
+    async def _one(self, question: str, view: str, room: int, wait: float = 6.0) -> str | None:
+        """The model's answer, "" for an empty one, None when none came."""
         try:
-            return await self.ask([{"role": "system", "content": question}, {"role": "user", "content": view}], 6.0, room)
+            return await self.ask([{"role": "system", "content": question}, {"role": "user", "content": view}], wait, room)
         except Exception:
-            return ""
+            return None
 
     async def judge(self, quiet: float = 0.0, task: str = "", typed: bool = False) -> Moment:
         """What the moment calls for."""
         view = self._view(quiet, task)
-        said = await self._one(JUDGE, view, 24)
-        if not re.search(r"order\W{0,3}[=:]", said.lower()):  # no answer in time, or it began to chat: that is no judgment
-            said = await self._one(JUDGE, view + "\n\nYour judgment, only in this form: complete=yes|no me=yes|no order=yes|no screen=yes|no", 24)
+        said = await self._one(JUDGE, view, 24, self.patience)
+        if said is not None and not re.search(r"order\W{0,3}[=:]", said.lower()):  # it began to chat: that is no judgment
+            said = await self._one(JUDGE, view + "\n\nYour judgment, only in this form: complete=yes|no me=yes|no order=yes|no screen=yes|no", 24, self.patience)
+        if said is None:
+            return Moment(WAIT, lost=True)
         return read_moment(said, typed, over=quiet >= LONG)
 
     async def can_begin(self, words: str) -> bool:
@@ -160,18 +167,18 @@ class Conversation:
         view = f"{self.so_far(8)}\nUser (still speaking): {words} ...".strip()
         # Two questions apart from each other: either alone took "I always open Notes when" for an order.
         k, kind = await asyncio.gather(self._one(EARLY, view, 14), self._one(KIND, view, 4))
-        k = k.lower()
-        return "command" in kind.lower() and bool(re.search(r"order\s*=\s*yes", k) and re.search(r"start\s*=\s*yes", k))
+        k = (k or "").lower()
+        return "command" in (kind or "").lower() and bool(re.search(r"order\s*=\s*yes", k) and re.search(r"start\s*=\s*yes", k))
 
     async def my_turn(self, quiet: float = 0.0) -> bool:
         """Do they want to hear something now, or would a good listener let them go on?
         A question of its own: asked together with the others it made those worse."""
-        return "freefall" in (await self._one(TURN, self._view(quiet, ""), 4)).lower()
+        return "freefall" in (await self._one(TURN, self._view(quiet, ""), 4) or "").lower()
 
     async def to_me(self) -> bool:
         """A second look at words that seemed meant for another person: a story
         about somebody sounds much like talk to somebody."""
-        return re.search(r"calling\s*=\s*no", (await self._one(WHO, self._view(0.0, ""), 14)).lower()) is not None
+        return re.search(r"calling\s*=\s*no", (await self._one(WHO, self._view(0.0, ""), 14, self.patience) or "").lower()) is not None
 
     async def reply(self, words: str, picture: dict | None = None, about: str = "") -> str:
         """An answer in words to what `take` gave."""
@@ -179,6 +186,6 @@ class Conversation:
         told = "\n".join(f"{who}: {text}" for _t, who, text in before[-24:])
         text = f"Conversation so far:\n{told or '(it starts here)'}\n\n{about}(You do see, open, click and type on their Mac when they tell you to. If you said above that you cannot, that was a mistake.)\nThe user just said: {words}\n\nYour answer, as you would say it in one breath:"
         content = [{"type": "text", "text": text}, *([picture] if picture else [])]
-        said = await self.ask([{"role": "system", "content": CHAT}, {"role": "user", "content": content}], 30.0, 400)
+        said = await self.ask([{"role": "system", "content": CHAT}, {"role": "user", "content": content}], self.patience, 400)
         said = re.sub(r"(\*{1,3})(\S(?:[^*\n]*\S)?)\1", r"\2", said.split("<|im_")[0]).strip()  # read as plain text
         return said.removeprefix("Freefall:").strip().strip('"')

@@ -17,6 +17,7 @@ from pathlib import Path
 from .act.shell import OwnShells
 from .brain.loop import STILL, RunResult, timing_table
 
+PATIENCE_S = 90.0  # how long a safety look may take on a busy model before keywords decide
 FORGET_TOKENS = 30_000  # a conversation longer than this starts over before the next request
 CALL_HINT = ("You are on a call: the user speaks and their words reach you as text, "
              "sometimes misheard: a word that makes no sense here is one that sounds like it (\"quit the fine dog\" is \"quit the Finder\"). "
@@ -81,9 +82,10 @@ class LiveSession:
         self.executor.local_open = True
         self.executor.local_elements = LocalElements(ring)
         self.executor.system_prompt = system_prompt
-        guard = SafetyGuard(self.provider.ask, printer=out)
+        # A busy model takes many seconds for the safety look; given up on, a step ends up judged by keywords.
+        guard = SafetyGuard(self.provider.ask, printer=out, timeout_s=max(cfg.risk_timeout_s, PATIENCE_S))
         self.executor.shells = guard.shells = OwnShells()
-        gate = SafetyGate(guard, threshold=cfg.risk_threshold, timeout_s=cfg.risk_timeout_s, mode=cfg.risk_check, confirm=guard.confirm, live=True,
+        gate = SafetyGate(guard, threshold=cfg.risk_threshold, timeout_s=max(cfg.risk_timeout_s, PATIENCE_S), mode=cfg.risk_check, confirm=guard.confirm, live=True,
                           confirmations=cfg.confirmations)
         self._telemetry = lambda: Telemetry(cfg.runs_dir, clock, enabled=self.log)
         self.tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite" if self.log else ":memory:", session=time.strftime("live-%Y%m%d-%H%M%S"))

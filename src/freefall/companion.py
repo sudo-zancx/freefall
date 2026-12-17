@@ -75,9 +75,10 @@ class Companion:
     """`here` gives the open LiveSession (or None), `ready` gets it fit for the
     next job, `show` puts Freefall's words on screen."""
 
-    def __init__(self, ask, here, ready, show, out=print):
+    def __init__(self, ask, here, ready, show, out=print, label=None):
         self.talk, self.ears = Conversation(ask), Ears()
         self.here, self.ready, self.show, self.out = here, ready, show, out
+        self.label = label or (lambda *_a: None)  # "Thinking" on screen while the model works out what they meant
         self.job: asyncio.Task | None = None
         self.doing = ""  # what the job was asked
         self._mind: asyncio.Task | None = None
@@ -197,10 +198,20 @@ class Companion:
         if hush:
             hush()  # working out what they mean comes before reading what is on screen
         task = self.doing if self.working and not self.early else ""
-        m = await talk.judge(0.0, task, typed)
-        if m.kind == WAIT:
-            await self._hush(LONG)  # with the silence known, is it still that?
-            m = await talk.judge(ears.quiet, task, typed)
+        busy = asyncio.get_running_loop().call_later(1.0, self.label, "Thinking", "the model is busy, your words are kept")
+        try:
+            m = await talk.judge(0.0, task, typed)
+            if m.kind == WAIT and not m.lost:
+                await self._hush(LONG)  # with the silence known, is it still that?
+                m = await talk.judge(ears.quiet, task, typed)
+        finally:
+            busy.cancel()
+        if m.lost:
+            # Nothing came back however long it was given. Their words stay: what they say
+            # next is read together with them. Saying so beats a silence that looks like forgetting.
+            self.out("talk: the model gave no answer; the words are kept")
+            self.show("The model did not answer in time. I kept what you said: say it again or add to it.")
+            return
         if not m.mine or m.kind != DO:
             await self._drop()
         if not m.mine:
