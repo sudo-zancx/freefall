@@ -13,5 +13,5 @@ for w in "$audio"/*.wav; do
   app/.build/release/freefall-client hear "$w" --tail 5 > "$out/$(basename "$w" .wav).txt" &
 done
 wait
-python3 benchmarks/hearing/score.py "$audio" "$out" --show > "$out/score.txt"
-tail -8 "$out/score.txt"
+python3 benchmarks/hearing/score.py "$audio" "$out" --show > "$out.score"
+tail -8 "$out.score"

@@ -18,7 +18,7 @@ from .overlay import Said
 _HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
 
 SOON = 0.8  # silence before an answer they wait for, or before work starts
-PAUSE = 0.35  # the app says a voice has stopped after this much silence, so that much is over by then
+PAUSE = 0.8  # the app says a voice has stopped after this much silence (VoiceCall.pause), so that much is over by then
 READING = 1.5  # the words of a voice come within this after it, or it was a noise
 
 

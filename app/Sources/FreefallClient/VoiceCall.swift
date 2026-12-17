@@ -66,6 +66,14 @@ public final class VoiceCall {
         func end() { feed.finish() }
     }
 
+    /// Quiet after the last word that ends a thought. People stop for half a
+    /// second or more in the middle of a request ("open Safari ... and search
+    /// for flights"): ended there, the rest was recognised apart, without what
+    /// came before, and the request came out in pieces. 0.8 s halved that on the
+    /// hearing benchmark at no cost to when work starts, as the companion waits
+    /// that long anyway (companion.PAUSE and SOON). Words still come out as said.
+    static let pause = 0.8
+
     public init() {}
 
     /// `file`: an audio file played in at its own pace instead of the microphone (tests).
@@ -157,7 +165,7 @@ public final class VoiceCall {
             let quiet = t - said.loud
             // In a loud room the level never drops: then no new words for a while is the pause.
             let wordless = said.changed > 0 && t - said.changed > 1.1
-            if wordless || quiet > 0.35 || said.seconds > 40 { finish(said) }
+            if wordless || quiet > Self.pause || said.seconds > 40 { finish(said) }
             return
         }
         recent.append(sound)

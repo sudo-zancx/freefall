@@ -18,6 +18,7 @@ OTHER = "complete=yes me=no order=yes screen=no"
 @pytest.fixture
 def mate(monkeypatch):
     monkeypatch.setattr(companion, "SOON", 0.05)
+    monkeypatch.setattr(companion, "PAUSE", 0.05)  # the app ends a voice after as long as he waits
     monkeypatch.setattr(companion, "LONG", 0.8)
     monkeypatch.setattr(talk, "LONG", 0.8)
     monkeypatch.setattr(companion, "READING", 0.2)

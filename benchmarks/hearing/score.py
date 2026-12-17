@@ -15,6 +15,10 @@ TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
 ORD = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth", "twelve": "twelfth"}
 
 
+# Spellings that are the same words (as Whisper's English normaliser has them).
+SAME = {"text edit": "textedit", "minimise": "minimize", "usbc": "usb c", "workout": "work out", "okay": "ok"}
+
+
 def words(n):
     if n < 20:
         return ONES[n]
@@ -56,6 +60,9 @@ def norm(text):
     t = re.sub(r"(?<=[a-z])\.(?=[a-z])", " dot ", t)
     t = re.sub(r"[-/]", " ", t)
     t = re.sub(r"[^a-z0-9' ]", " ", t).replace("'", "")
+    t = " " + " ".join(t.split()) + " "
+    for a, b in SAME.items():
+        t = t.replace(f" {a} ", f" {b} ")
     return t.split()
 
 
