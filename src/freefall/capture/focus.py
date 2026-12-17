@@ -8,7 +8,9 @@ so a point in the frame maps to the right place on screen with no other change.
 """
 from __future__ import annotations
 
+import os
 import sys
+import threading
 import time
 
 from ..types import DisplayGeometry
@@ -50,6 +52,10 @@ def active_pid() -> int | None:
         return None
 
 
+OWN: set[int] = {os.getpid()}  # Freefall's own processes: the panel is one
+COMPOSING = threading.Event()  # the user is typing to Freefall in its own box
+
+
 def keyboard_to(pid: int) -> bool:
     """Give the keyboard to the app whose window is worked in, when the app that
     has it shows no window at all. Closing an app's last window leaves it so,
@@ -63,6 +69,16 @@ def keyboard_to(pid: int) -> bool:
         now = active_pid()
         if not now or now == pid:
             return True
+        if now in OWN:
+            # Freefall's own panel has the keyboard: what it types would land in Freefall.
+            # While the user types to it there, that is theirs; otherwise it goes back.
+            if COMPOSING.is_set():
+                return False
+            AS.AXUIElementSetAttributeValue(AS.AXUIElementCreateApplication(pid), "AXFrontmost", True)
+            end = time.monotonic() + 0.5
+            while active_pid() in OWN and time.monotonic() < end:
+                time.sleep(0.01)
+            return active_pid() not in OWN
         app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(now)
         if app is None or app.activationPolicy() != 0:
             return True

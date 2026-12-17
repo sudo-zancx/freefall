@@ -61,6 +61,7 @@ enum OverlayBridge {
             FileHandle.standardOutput.write(Data("answer \(id) \(ok ? "yes" : "no")\n".utf8))
         }
         keep = overlay
+        overlay.model.onComposeChange = { on in FileHandle.standardOutput.write(Data("compose \(on ? "on" : "off")\n".utf8)) }
         if args.flags.contains("hotkey") {
             overlay.model.onSubmit = { text in
                 emit("task", text)
@@ -89,7 +90,7 @@ enum OverlayBridge {
     }
 
     static func apply(_ d: [String: Any], to m: BuddyModel) {
-        if d["compose"] as? Bool == true { m.compose(true) }
+        if let on = d["compose"] as? Bool { m.compose(on) }
         if let on = d["call"] as? Bool { m.call(on) }
         if let label = d["label"] as? String { m.setLabel(label, detail: d["detail"] as? String) }
         if let p = d["fly"] as? [Double], p.count == 2 {

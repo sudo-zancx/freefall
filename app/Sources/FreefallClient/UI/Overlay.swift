@@ -28,7 +28,11 @@ final class OverlayPanel: NSPanel {
     override var ignoresMouseEvents: Bool {
         didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
     }
-    override var canBecomeKey: Bool { true }  // Return / Esc on the confirmation pill
+    /// Only while the user types to Freefall, or answers it: at any other time
+    /// AppKit could hand the keyboard to one of these panels when another closes,
+    /// and Freefall's own typing would land in Freefall.
+    var takesKeys = false
+    override var canBecomeKey: Bool { takesKeys }
     override var canBecomeMain: Bool { false }
 }
 
@@ -226,15 +230,32 @@ public final class OverlayController {
         let here = NSScreen.screens.firstIndex { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? 0
         guard panels.indices.contains(here) else { return }
         if on {
+            if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() { before = app }
+            panels[here].takesKeys = true
             panels[here].makeKeyAndOrderFront(nil)
             focusField(in: panels[here])
         } else {
-            for p in panels where p.isKeyWindow {
+            giveBack()
+        }
+    }
+
+    /// The app that had the keyboard before the panel took it.
+    private var before: NSRunningApplication?
+
+    /// No panel keeps the keyboard: it goes back to the app the user was in.
+    func giveBack() {
+        let held = panels.contains { $0.isKeyWindow }
+        for p in panels {
+            p.takesKeys = false
+            if p.isKeyWindow {
                 p.makeFirstResponder(nil)
+                p.resignKey()
                 p.orderOut(nil)
                 p.orderFrontRegardless()
             }
         }
+        guard held, let app = before ?? NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     }
 
     /// SwiftUI's focus request is lost when the panel opens a second time, and
@@ -305,6 +326,10 @@ public final class OverlayController {
         // treats it as a window on top even while the panel lets clicks through.
         OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
         let overPill = pill?.contains(pointer) ?? false
+        // Return and Esc answer a question on the pill; otherwise the keyboard is never Freefall's.
+        let keys = model.composing || model.confirm != nil
+        if !keys, panels.contains(where: { $0.takesKeys || $0.isKeyWindow }) { giveBack() }
+        if keys, model.confirm != nil, !model.composing { for p in panels { p.takesKeys = true } }
         for p in panels where p.ignoresMouseEvents == overPill {
             p.ignoresMouseEvents = !overPill
         }

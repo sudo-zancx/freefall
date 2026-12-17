@@ -12,8 +12,11 @@ import json
 import subprocess
 import sys
 import threading
+
 from pathlib import Path
 from typing import Callable
+
+from .capture.focus import COMPOSING, OWN
 
 
 class Said(str):
@@ -58,6 +61,7 @@ class Overlay:
                                           stderr=subprocess.DEVNULL, text=True, bufsize=1)
         except OSError:
             return
+        OWN.add(self._proc.pid)  # its panel must never get Freefall's own keys
         threading.Thread(target=self._listen, name="freefall-overlay", daemon=True).start()
 
     @property
@@ -87,10 +91,13 @@ class Overlay:
                     pass
             elif word == "voice" and self.on_voice:
                 self.on_voice(rest == ["on"])
+            elif word == "compose":
+                (COMPOSING.set if rest == ["on"] else COMPOSING.clear)()
             elif word == "call" and self.on_call:
                 self.on_call(rest == ["on"])
             elif word == "answer" and len(rest) == 2:
                 self._answer(rest[0], rest[1] == "yes")
+        COMPOSING.clear()
         for key in list(self._asked):  # the panel is gone: nobody said yes
             self._answer(key, False)
         if self.on_gone:

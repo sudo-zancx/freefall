@@ -132,6 +132,8 @@ public final class BuddyModel: ObservableObject {
     }
     /// Keyboard focus for the panel, set by the overlay that owns the windows.
     var onComposing: ((Bool) -> Void)?
+    /// The text field opened or closed (for the brain: while it is open the user is typing to Freefall).
+    public var onComposeChange: ((Bool) -> Void)?
 
     /// Open or close the text field, on the screen the user's pointer is on.
     public func compose(_ on: Bool) {
@@ -139,6 +141,7 @@ public final class BuddyModel: ObservableObject {
         if on { pose.tip = Displays.pointer; flight = nil; bubble = nil }
         composing = on
         onComposing?(on)
+        onComposeChange?(on)
     }
 
     func submit() {

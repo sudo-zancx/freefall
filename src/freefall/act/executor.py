@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from ..clock import SessionClock
-from ..capture.focus import active_pid, keyboard_to
+from ..capture.focus import COMPOSING, OWN, active_pid, keyboard_to
 from ..commands import ELEMENT_VERBS, Command, element_name, PACES
 from ..elements import FIELDS
 from ..safety.killswitch import KillSwitch
@@ -604,7 +604,10 @@ class Executor:
                 await asyncio.sleep(0.15)  # it may be on its way to the front
                 mine = await asyncio.to_thread(keyboard_to, meant)
             if mine is False:
-                res.error = "another app has come to the front and would have got these keys, so nothing was pressed; look again"
+                now = await asyncio.to_thread(active_pid)
+                res.error = ("the user is typing to you in Freefall's own box, so nothing was pressed; wait until they are done" if COMPOSING.is_set()
+                             else "Freefall's own panel kept the keyboard, so nothing was pressed; try once more" if now in OWN
+                             else "another app has come to the front and would have got these keys, so nothing was pressed; look again")
                 return res
         if self.live and cmd.verb == "press" and set(cmd.args.get("keys") or ()) in ({"cmd", "q"}, {"cmd", "w"}):
             # These go to whatever has the keyboard now, which can be another app than the one seen.
