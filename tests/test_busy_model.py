@@ -2,6 +2,7 @@
 import asyncio
 
 from test_companion import ORDER, mate, speak  # noqa: F401
+from test_video_session import live  # noqa: F401
 
 
 def slow(st, needs: float):
@@ -53,3 +54,22 @@ def test_the_safety_look_and_the_connection_wait_for_a_busy_model():
     from freefall.providers import _http
 
     assert session.PATIENCE_S >= 60 and _http.DEFAULT_TIMEOUT.read >= 180
+
+
+def test_turns_and_long_questions_carry_the_turn_body_short_ones_go_as_they_are(live):  # noqa: F811
+    import asyncio as aio
+
+    from test_video_session import brain_on, video_provider
+
+    seen, state = live
+    state["replies"] = ['done "ok"\n']
+    p = video_provider()
+    p.turn_body = {"x_router_passthrough": True}
+    brain, _, _ = brain_on(p)
+    aio.run(brain.run("say ok"))
+    aio.run(p.ask([{"role": "user", "content": "order?"}], 5.0, 24))
+    aio.run(p.ask([{"role": "user", "content": "write an answer"}], 5.0, 400))
+    streamed = [b for b in seen if b["stream"]]
+    asked = [b for b in seen if not b["stream"] and b["max_tokens"] in (24, 400)]
+    assert streamed and all(b.get("x_router_passthrough") for b in streamed)
+    assert [b.get("x_router_passthrough") for b in asked] == [None, True]

@@ -65,7 +65,7 @@ CONFIG_PATHS = [
 CWD_CONFIG_UNTRUSTED = frozenset({
     "base_urls", "keys", "key_envs", "decider", "risk_check", "risk_threshold", "risk_timeout_s",
     "confirmations",
-    "pointer", "dexter_url", "dexter_allow_cleartext", "codex_bin",
+    "pointer", "dexter_url", "dexter_allow_cleartext", "codex_bin", "turn_body",
 })
 
 
@@ -141,6 +141,10 @@ class Config:
     # Sent as `reasoning_effort` to a local server when set (e.g. "none" for
     # quick planner turns on a model that otherwise thinks first).
     reasoning_effort: str = ""
+    # Fields added to every turn of the conversation (and to side questions long enough to be
+    # worked on), e.g. {x_router_passthrough = true} so a router in between schedules the request
+    # but leaves the prompt, the thinking setting and the reply as Freefall wrote them.
+    turn_body: dict = field(default_factory=dict)
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation

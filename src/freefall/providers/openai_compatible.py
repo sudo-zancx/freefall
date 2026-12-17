@@ -69,6 +69,7 @@ class OpenAICompatibleProvider:
         video_frames: int = 4,
         video_history: int = 16,
         reasoning_effort: str = "",
+        turn_body: dict | None = None,
     ):
         if screen_input not in ("image", "video"):
             raise ValueError(f"unknown screen_input {screen_input!r}; use image or video")
@@ -84,6 +85,7 @@ class OpenAICompatibleProvider:
         # google/gemini-*) point on a 0-1000 grid, the rest in pixels.
         self.coordinate_space = model_space(model)
         self.reasoning_effort = reasoning_effort
+        self.turn_body = dict(turn_body or {})
         # screen_input = "video": the screen goes to the model as short clips
         # in one running conversation instead of one screenshot in a fresh
         # prompt. Every turn appends a clip of the frames since the last one
@@ -132,6 +134,9 @@ class OpenAICompatibleProvider:
         payload = {"model": self.model, "max_tokens": max_tokens, "temperature": 0, "stream": False, "messages": messages}
         if effort or self.reasoning_effort:
             payload["reasoning_effort"] = effort or self.reasoning_effort
+        if max_tokens > 48:
+            # A yes/no of a few words goes as it is: a router puts those in its fast lane.
+            payload.update(self.turn_body)
         reply = await post_json(f"{self.base_url}/chat/completions", headers=self.headers(aside=True), payload=payload,
                                 base_url=self.base_url, timeout=timeout)
         return str(reply["choices"][0]["message"].get("content") or "")
@@ -206,6 +211,7 @@ class OpenAICompatibleProvider:
             payload["stream_options"] = {"include_usage": True}
         if self.reasoning_effort:
             payload["reasoning_effort"] = self.reasoning_effort
+        payload.update(self.turn_body)
         if stream:
             # Some local chat models slip into their tool-call markup after a
             # line or two; nothing after that is a command.
@@ -346,6 +352,7 @@ class OpenAICompatibleProvider:
             payload, user, seq = self.payload(messages, images, max_tokens), None, 0
             if self.reasoning_effort:
                 payload["reasoning_effort"] = self.reasoning_effort
+            payload.update(self.turn_body)
         return payload, user, seq
 
     async def stream(
@@ -419,4 +426,5 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         video_edge=getattr(config, "video_edge", 768),
         video_frames=getattr(config, "video_frames", 4),
         reasoning_effort=getattr(config, "reasoning_effort", ""),
+        turn_body=getattr(config, "turn_body", None),
     )
