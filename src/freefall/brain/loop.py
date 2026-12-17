@@ -766,6 +766,8 @@ class Brain:
                 assessment.cancel()
             return
         self._turn_verbs.add(cmd.verb)
+        if cmd.verb not in {"think", "note", "plan", "tick", "say", "pace", "done", "expect", "sticky", "clear"} | MARK_VERBS:
+            self._seen_ok = False  # a lookup, a look or a step since: what a done says may rest on that, not yet seen
         if cmd.verb == "expect":
             if assessment is not None:
                 assessment.cancel()

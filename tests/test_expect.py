@@ -94,3 +94,9 @@ def test_a_done_on_a_seen_expect_needs_no_second_look(live):
     brain.order = True  # an order: a done after work would otherwise get fresh eyes
     asyncio.run(brain.run("work out 128 times 46"))
     assert not [b for b in seen if not b["stream"] and "about to say" in str(b["messages"])]
+
+
+def test_a_lookup_after_the_expect_has_to_be_read_before_done(live):
+    brain, _, _ = calculator(live, ['type "128*46"\npress return\nexpect "5888"\nfind "total"\ndone "5,888 in all"\n', 'done "5,888"\n'])
+    result = asyncio.run(brain.run("work out 128 times 46"))
+    assert result.turns == 2 and result.summary == "5,888"
