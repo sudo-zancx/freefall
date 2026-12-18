@@ -90,6 +90,11 @@ public final class BuddyModel: ObservableObject {
             return u * u * (3 - 2 * u)
         }
         public var fade: Double = 0.8
+        /// Inks drawn together (a mark and its note) share a group and are
+        /// dismissed together.
+        public var group: UUID?
+        /// Shown with a close button: anything that stays up long enough to be in the way.
+        public var dismissable: Bool { shape != "rect" && shape != "text" }
 
         public func opacity(at t: Double) -> Double {
             guard fade > 0 else { return t < until ? 1 : 0 }
@@ -100,8 +105,88 @@ public final class BuddyModel: ObservableObject {
     /// How long Guide ink and points stay up (seconds), fading at the end.
     public static let guideInkSeconds = 6.0
 
+    /// Act: Freefall clicks and types. Guide: it only points and draws.
+    public enum Mode: String, CaseIterable, Sendable {
+        case act, guide
+        public var title: String { self == .act ? "Act" : "Guide" }
+        public var symbol: String { self == .act ? "cursorarrow.click.2" : "hand.point.up.left" }
+    }
+
+    /// How quickly it moves between steps.
+    public enum Pace: String, CaseIterable, Sendable {
+        case deliberate, balanced, fast
+        public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    }
+
+    /// Where the panel sits along the top of the screen.
+    public enum Dock: String, CaseIterable, Sendable { case leading, center, trailing }
+
+    @Published public private(set) var mode: Mode = .act
+    @Published public private(set) var pace: Pace = .balanced
+    /// The user changed the mode or pace in the panel (not when the brain reports it).
+    public var onModeChange: ((Mode) -> Void)?
+    public var onPaceChange: ((Pace) -> Void)?
+
+    public func setMode(_ m: Mode, fromUser: Bool = false) {
+        guard m != mode else { return }
+        mode = m
+        if fromUser { onModeChange?(m) }
+    }
+
+    public func setPace(_ p: Pace, fromUser: Bool = false) {
+        guard p != pace else { return }
+        pace = p
+        if fromUser { onPaceChange?(p) }
+    }
+
+    /// Optional inbound fields that show the brain's current settings:
+    /// `{"mode": "act"|"guide"}` and `{"pace": "deliberate"|"balanced"|"fast"}`.
+    public func applySettings(_ d: [String: Any]) {
+        if let m = (d["mode"] as? String).flatMap(Mode.init(rawValue:)) { setMode(m) }
+        if let p = (d["pace"] as? String).flatMap(Pace.init(rawValue:)) { setPace(p) }
+    }
+
+    /// The panel is folded into a small orb (its X). A question unfolds it.
+    @Published public var minimised = false
+    @Published public var dock: Dock = Dock(rawValue: UserDefaults.standard.string(forKey: "FreefallPanelDock") ?? "") ?? .center {
+        didSet { UserDefaults.standard.set(dock.rawValue, forKey: "FreefallPanelDock") }
+    }
+    /// The user is dragging the panel: it keeps the mouse until they let go.
+    public var dragging = false
+    /// Close buttons on screen (global points), so clicks reach them.
+    public var controlRects: [CGRect] { controlsByScreen.values.flatMap { $0 } }
+    private var controlsByScreen: [String: [CGRect]] = [:]
+    func setControlRects(_ rects: [CGRect], screen: String) { controlsByScreen[screen] = rects }
+
+    /// The user closed one drawing (and the note that came with it).
+    public func dismissInk(_ id: UUID) {
+        guard let i = ink.first(where: { $0.id == id }) else { return }
+        ink.removeAll { $0.id == id || (i.group != nil && $0.group == i.group) }
+    }
+
+    /// The user closed a Guide point: the orb stops holding there.
+    public func releaseHold() {
+        holdUntil = nil
+        velocity = .zero
+    }
+    #if DEBUG
+    /// Snapshots: put the orb somewhere without a flight.
+    func place(_ p: CGPoint) {
+        pose.tip = p
+        recent.removeAll()
+    }
+    #endif
+
+    /// The orb is holding at a Guide point.
+    public var holding: Bool { holdUntil.map { $0 > pose.time } ?? false }
+
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
+    /// A live status line under the label (the protocol's optional `detail`),
+    /// for example "waiting for the model, 3 s". Empty when there is none.
+    @Published public private(set) var detail: String = ""
+    /// When `labelText` last changed, so the panel can stream a new step in.
+    public private(set) var labelStart: Double = 0
     @Published public private(set) var pose = Pose()
     @Published public var bubble: Bubble?
     @Published public var confirm: Confirm?
@@ -169,6 +254,9 @@ public final class BuddyModel: ObservableObject {
     var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
+    /// Where the tip has been lately (global points, time): the fading trail.
+    var recent: [(point: CGPoint, time: Double)] = []
+    var trailSerial = 0
 
     public init() {
         let p = Displays.pointer
@@ -181,13 +269,22 @@ public final class BuddyModel: ObservableObject {
 
     public func setLabel(_ label: String, detail: String? = nil) {
         let s = BuddyState(label: label)
-        set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
+        let d = (detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Working: the step itself is the title. Otherwise the detail is a status line under the label.
+        if s == .working {
+            set(state: s, text: String((d.isEmpty ? label : d).prefix(80)))
+        } else {
+            set(state: s, text: s == .idle ? "" : label, detail: String(d.prefix(80)))
+        }
     }
 
-    public func set(state s: BuddyState, text: String? = nil) {
+    public func set(state s: BuddyState, text: String? = nil, detail: String = "") {
         let changed = s != state
         state = s
-        labelText = text ?? s.word
+        let newText = text ?? s.word
+        if newText != labelText { labelStart = Self.now }
+        labelText = newText
+        if self.detail != detail { self.detail = detail }
         if changed {
             lastStateChange = Self.now
             Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
@@ -206,13 +303,14 @@ public final class BuddyModel: ObservableObject {
         }
     }
 
-    public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
+    public func showError(_ text: String) { set(state: .error, text: String(text.prefix(60))) }
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
+        minimised = false  // a question is never folded away
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
     }
@@ -252,13 +350,16 @@ public final class BuddyModel: ObservableObject {
             quiet = true
         }
         let box = line.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+        let group = UUID()
         var i = Ink(shape: kind, rect: box, color: Theme.Palette.pointer, until: t + 14, text: nil)
+        i.group = group
         i.stroke = line
         i.start = t + reach
         i.drawTime = Theme.Motion.reduce ? 0 : seconds
         draw(i)
         if !note.isEmpty {
             var l = Ink(shape: "label", rect: box, color: Theme.Palette.pointer, until: t + 14, text: note)
+            l.group = group
             l.start = t + reach + seconds * 0.8
             l.drawTime = 0.18
             draw(l)
@@ -353,10 +454,8 @@ public final class BuddyModel: ObservableObject {
             p.tip = pz.point
             p.tilt = pz.tilt
             p.scale = pz.scale
-            p.trail = f.trail(at: t).enumerated().map { TrailDot(id: $0.offset, point: $0.element.0, size: $0.element.1, alpha: $0.element.2) }
             if f.finished(at: t) {
                 flight = nil
-                p.trail = []
                 p.tilt = 0
                 p.scale = 1
                 if !quiet { clickRipple(at: f.end) }
@@ -372,7 +471,6 @@ public final class BuddyModel: ObservableObject {
             let ay = k * (target.y - p.tip.y) - damp * velocity.y
             velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
             p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
-            p.trail = []
         }
         // landing callbacks
         if !landing.isEmpty {
@@ -392,6 +490,7 @@ public final class BuddyModel: ObservableObject {
         } else {
             p.shake = 0
         }
+        p.trail = trail(after: p.tip, at: t)
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
@@ -400,6 +499,27 @@ public final class BuddyModel: ObservableObject {
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
+    }
+
+    /// The last fifth of a second of the tip's path, oldest first, fading with age.
+    /// Jumps (Reduce Motion, a new screen) leave no streak.
+    func trail(after tip: CGPoint, at t: Double) -> [TrailDot] {
+        let life = 0.2
+        if Theme.Motion.reduce { recent.removeAll(); return [] }
+        if let last = recent.last {
+            let d = hypot(tip.x - last.point.x, tip.y - last.point.y)
+            if d > 900 { recent.removeAll() }
+            if d > 0.5 || recent.isEmpty { recent.append((tip, t)) }
+        } else {
+            recent.append((tip, t))
+        }
+        recent.removeAll { t - $0.time > life }
+        guard recent.count > 1 else { return [] }
+        return recent.map { r in
+            trailSerial &+= 1
+            let k = max(0, 1 - (t - r.time) / life)
+            return TrailDot(id: trailSerial, point: r.point, size: CGFloat(2 + 5 * k), alpha: k * k)
+        }
     }
 }
 

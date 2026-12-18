@@ -97,7 +97,7 @@ class LiveSession:
             elements=self.executor.local_elements,
             config=BrainConfig(max_turns=0, max_seconds=0, max_tokens=cfg.max_tokens, frames_per_turn=cfg.frames_per_turn,
                                app_response_timeout_s=min(cfg.app_response_timeout_s, 0.8), coordinate_space=cfg.coordinate_space,
-                               dry_run=False, done_needs_look=True, text_turns=True, read_ahead=cfg.read_ahead, first_token_s=cfg.first_token_s, first_words=cfg.first_words, guide=getattr(cfg, "guide", False), settle_quiet_s=0.12, settle_most_s=0.45,
+                               dry_run=False, done_needs_look=True, text_turns=True, read_ahead=cfg.read_ahead, first_token_s=cfg.first_token_s, first_words=cfg.first_words, keep_frames=cfg.keep_frames, guide=getattr(cfg, "guide", False), settle_quiet_s=0.12, settle_most_s=0.45,
                                # The model itself looks at the result before it says done; the local
                                # decider has no opinion and only costs a second.
                                verify_done=False, early_done_threshold=None))

@@ -9,6 +9,7 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from collections import Counter
 import sys
@@ -105,6 +106,7 @@ class BrainConfig:
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
     first_token_s: float = 60.0  # a turn whose model has not begun answering by then stops, and says why
     first_words: bool = False  # a task's first turn goes without a picture when the window's list says enough
+    keep_frames: bool = False  # with a log: keep the picture each turn sent, for training data (it shows the screen)
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
     # How the planner writes X Y: "auto" (the provider's convention), "pixels"
@@ -1541,8 +1543,12 @@ class Brain:
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
             + (f" ({ahead} clip(s) read ahead)" if ahead else "")
         )
+        kept_images = self._keep_frames(frames if look else [], frame) if self.cfg.keep_frames else []
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
-                  elements=len(table) if table else 0)
+                  elements=len(table) if table else 0, look=bool(look), images=kept_images,
+                  clip=bool(look) and len({f.seq for f in frames}) >= len(frames) > 1,
+                  prompt_id="native" if native else "guide" if self.cfg.guide else "long",
+                  prompt_hash=hashlib.sha1(prompt.encode()).hexdigest()[:10])
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
@@ -1712,6 +1718,11 @@ class Brain:
                     line_start_t=ls if ls is not None else now,
                     line_done_t=now,
                 )
+                el = p.args.get("element") if isinstance(p.args, dict) else None
+                if el and frame.width and frame.height and {"x", "y", "w", "h"} <= set(el):
+                    # Where the named control was, on the grid the model points on: training data for clicks.
+                    t.extra["box"] = [round(1000 * el["x"] / frame.width), round(1000 * el["y"] / frame.height),
+                                      round(1000 * el["w"] / frame.width), round(1000 * el["h"] / frame.height)]
                 self.print(f"cmd {turn}.{n_cmds}  {p.as_written}")
                 context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 if p.verb == "open" and p.args["text"].lower().startswith("map:"):
@@ -2170,7 +2181,27 @@ class Brain:
                 self._log("observe", frame_seq=frames[-1].seq, ms=getattr(self.provider, "observe_ms", None))
                 seen_t, noticed = changed_t, None
 
+    def _keep_frames(self, frames, frame) -> list[str]:
+        """Save the picture this turn sends, as the model gets it (768 px long edge), next to the log."""
+        path = getattr(self.telemetry, "path", None)
+        if path is None or not frames:
+            return []
+        try:
+            from ..capture import clip as clips
+            last = frames[-1]
+            jpeg = clips._scaled_jpeg(last, clips._fit(last.width, last.height, getattr(self.provider, "video_edge", 768)), 75)
+            d = path.parent / path.stem / "frames"
+            d.mkdir(mode=0o700, parents=True, exist_ok=True)
+            out = d / f"{last.seq}.jpg"
+            out.write_bytes(jpeg)
+            out.chmod(0o600)
+            return [str(out.relative_to(path.parent))]
+        except Exception as exc:
+            self.print(f"frame not kept: {type(exc).__name__}")
+            return []
+
     async def _run(self, task: str) -> RunResult:
+        self._log("task", text=task)
         # The screen streams to the model while Freefall acts and waits, so that a turn
         # adds only words (Basalt 0.7.3: first word after 0.17 s against 0.76 s with a
         # picture still to read; six everyday jobs, two runs each: 58 and 64 s against 68 and 87 s).
@@ -2372,7 +2403,7 @@ class Brain:
         result.timings = self.timings
         for t in self.timings:
             self._log("timing", **t.to_dict())
-        self._log("run_done", status=result.status, summary=result.summary, turns=turn, commands=result.commands, error=result.error)
+        self._log("run_done", status=result.status, summary=result.summary, turns=turn, commands=result.commands, error=result.error, verified_p=result.verified_p)
         return result
 
 

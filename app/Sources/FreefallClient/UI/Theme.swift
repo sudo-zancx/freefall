@@ -14,8 +14,15 @@ public enum Theme {
 
     public enum Palette {
         public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        /// Freefall's pointer.
-        public static let pointer = dynamic(0xFF5A26, 0xFF6A3A)
+        /// Freefall's pointer (the orb) and everything it draws on screen.
+        public static let pointer = dynamic(0x2F6BFF, 0x5B8CFF)
+        /// The orb: a bright core, a deeper body and a soft halo.
+        public static let orbCore = dynamic(0xB8D4FF, 0xC9DEFF)
+        public static let orbBody = dynamic(0x2F6BFF, 0x4A7DFF)
+        public static let orbDeep = dynamic(0x1440C8, 0x2552E0)
+        public static let orbGlow = dynamic(0x3D7BFF, 0x5B8CFF)
+        /// Approve, send and the selected segment.
+        public static let accent = dynamic(0x1F63F0, 0x4A82FF)
         public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
         public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
         public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
@@ -105,6 +112,23 @@ public enum Theme {
         public static let pillGap: CGFloat = 22
     }
 
+    public enum Orb {
+        /// The orb's body; the halo reaches about twice as far.
+        public static let diameter: CGFloat = 17
+    }
+
+    /// The status panel at the top of the screen.
+    public enum Panel {
+        public static let width: CGFloat = 408
+        public static let composeWidth: CGFloat = 452
+        public static let radius: CGFloat = 22
+        public static let edgeInset: CGFloat = 14
+        /// Note paper: warm in both themes, so a note reads as a note.
+        public static let paper = dynamic(0xFFF3B0, 0xF7E7A1)
+        public static let paperEdge = dynamic(0xE9D57A, 0xD9C46C)
+        public static let paperInk = Color(nsColor: NSColor(hex: 0x2B2410))
+    }
+
     public enum Accessibility {
         public static var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
         public static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
@@ -181,5 +205,15 @@ public struct FloatingSurface<S: Shape>: ViewModifier {
 extension View {
     public func floatingSurface<S: Shape>(_ shape: S, material: Material = .ultraThinMaterial) -> some View {
         modifier(FloatingSurface(shape: shape, material: material))
+    }
+}
+
+private struct SnapshotGlassKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Offscreen renders (debug snapshots) cannot sample what is behind a
+    /// window, so glass is drawn as frost there. Always false on screen.
+    var snapshotGlass: Bool {
+        get { self[SnapshotGlassKey.self] }
+        set { self[SnapshotGlassKey.self] = newValue }
     }
 }

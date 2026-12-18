@@ -154,6 +154,9 @@ class Config:
     # A task's first turn without a picture where the front window's list of controls says enough:
     # about 0.7 s sooner to the first step. The model still asks for a look where it needs one.
     first_words: bool = True
+    # With a log (--log / --runs-dir): also keep the picture each turn sent, for training data.
+    # Off by default: those pictures show whatever was on screen.
+    keep_frames: bool = False
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation

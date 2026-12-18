@@ -556,7 +556,7 @@ async def _run_async(args, cfg: Config) -> int:
                            dry_run=not live, show_events=not args.quiet,
                            # Video input acts in quick batches: wait for the screen to go quiet
                            # before the next look, and never take done on trust.
-                           done_needs_look=video, text_turns=video, read_ahead=video, first_token_s=cfg.first_token_s, first_words=cfg.first_words, settle_quiet_s=0.12 if video else 0.0),
+                           done_needs_look=video, text_turns=video, read_ahead=video, first_token_s=cfg.first_token_s, first_words=cfg.first_words, keep_frames=cfg.keep_frames, settle_quiet_s=0.12 if video else 0.0),
     )
 
     overlay = None

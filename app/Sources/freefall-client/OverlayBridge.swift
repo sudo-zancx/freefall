@@ -92,6 +92,7 @@ enum OverlayBridge {
     static func apply(_ d: [String: Any], to m: BuddyModel) {
         if let on = d["compose"] as? Bool { m.compose(on) }
         if let on = d["call"] as? Bool { m.call(on) }
+        m.applySettings(d)  // the panel's Act / Guide and pace switches, as Python has them
         if let label = d["label"] as? String { m.setLabel(label, detail: d["detail"] as? String) }
         if let p = d["fly"] as? [Double], p.count == 2 {
             let to = CGPoint(x: p[0], y: p[1])
