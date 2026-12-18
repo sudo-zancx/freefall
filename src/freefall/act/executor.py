@@ -110,7 +110,7 @@ def opens_with(path: str) -> str:
         return ""
 
 
-def open_locally(target: str, at: tuple[float, float] | None = None) -> str | None:
+def open_locally(target: str, at: tuple[float, float] | None = None, app: str = "") -> str | None:
     """Launch or bring forward an app by name, or open a folder or a document. None on success."""
     import os
     import subprocess
@@ -122,7 +122,7 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
     path = os.path.expanduser(target)
     if target.startswith(("~", "/")):
         if os.path.isfile(path) and is_document(path):
-            argv = ["/usr/bin/open", path]  # a document, in the app the Mac opens it with
+            argv = ["/usr/bin/open"] + (["-a", app] if app else []) + [path]  # a document, in the app the Mac opens it with or the one just opened
         elif os.path.isfile(path):
             return f"{target} is not a document open may show (it could run something): open its folder instead"
         elif not os.path.isdir(path):
@@ -378,6 +378,7 @@ def plain(text: str) -> str:
 
 class Executor:
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
+        self._app_opened: tuple[str, float] | None = None  # the app an open brought in front, and when
         self.backend = backend
         self.clock = clock
         self.killswitch = killswitch or KillSwitch()
@@ -544,7 +545,12 @@ class Executor:
                 if own:
                     res.error, name = await asyncio.to_thread(self.shells.open_new), "Terminal"
                 else:
-                    res.error = await (asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
+                    doc = name.startswith(("~", "/")) and os.path.isfile(os.path.expanduser(name))
+                    # "open Preview" then "open the file": the file is meant for the app just opened,
+                    # not for whatever the Mac opens it with (a picture went to Safari).
+                    then = self._app_opened if doc and self._app_opened and time.monotonic() - self._app_opened[1] < 30 else None
+                    with_app = then[0] if then and then[0].casefold() != (await asyncio.to_thread(opens_with, os.path.expanduser(name))).casefold() else ""
+                    res.error = await (asyncio.to_thread(open_locally, name, at, with_app) if with_app else asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error and "find application" in res.error:
                     app, why = await asyncio.to_thread(window_called, name)  # a window, by its title
                     res.error, name = (None, app) if app else (why or res.error, name)
@@ -556,12 +562,14 @@ class Executor:
                             res.note = f"{name} is still loading. Wait for it; opening it again only makes another tab."
                     elif name.startswith(("~", "/")) and os.path.isfile(os.path.expanduser(name)):
                         # A document comes up in the app the Mac opens it with, not in the Finder.
-                        app = await asyncio.to_thread(opens_with, os.path.expanduser(name))
+                        app = with_app or await asyncio.to_thread(opens_with, os.path.expanduser(name))
                         res.error = await self.local_elements.app_in_front(app) if app else None
                         res.note = f"Opened {os.path.basename(name)} in {app}." if app else ""
                     else:
                         name = "Music" if name.lower().startswith("music:") else name
                         res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)
+                        if res.error is None and not folders_called(name) and "/" not in name:
+                            self._app_opened = (name, time.monotonic())
                     if res.error is None and town:
                         res.note = (f"Maps searched around {places.LAST}. If another town of that name is meant, add its country." if at and places.LAST else "" if at else
                                     f"Where {town.group(2)} is could not be found out: Maps searched around the user instead. Check the town of what it lists.")
