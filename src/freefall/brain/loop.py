@@ -701,6 +701,20 @@ class Brain:
         self.interrupted.clear()
         self.killswitch.reset()
 
+    def _menu_hint(self, reason: str) -> str:
+        """For a press of a name that is no control: the front app's menu commands of that name."""
+        m = re.search(r'"([^"]+)"', reason)
+        if not m:
+            return ""
+        last = m.group(1).split(">")[-1].strip().casefold()
+        if len(last) < 3:
+            return ""
+        menus = self.elements.commands(400)
+        found = [c for c in re.findall(r'"([^"]+)"', menus or "") if last in c.split(">")[-1].strip().casefold()]
+        if not found:
+            return ""
+        return f"In this app's menu bar, {quote(m.group(1))} is: " + ", ".join(f'press "{c}"' for c in found[:4])
+
     async def attend(self) -> None:
         """Between requests: read what is in front as it changes, so that only
         the user's words are new when they come. One picture a second at most."""
@@ -1781,6 +1795,11 @@ class Brain:
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
+                    if p.reason.startswith("no control called") and hasattr(self.elements, "commands"):
+                        # The command may live in the menu bar under another menu than the model guessed.
+                        if hint := self._menu_hint(p.reason):
+                            self.print(f"  menu hint: {hint}")
+                            self.feedback.append(hint)
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     if self.cfg.text_turns:
                         queue.put_nowait(p)  # in order: steps before it still run, steps after it do not
