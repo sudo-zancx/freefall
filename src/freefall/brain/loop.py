@@ -203,7 +203,7 @@ class BrainConfig:
     settle_quiet_s: float = 0.0  # after the screen reacts, wait until it has been still this long (bounded)
     settle_most_s: float = 1.0  # and no longer than this: some pages never stop moving
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
-    first_token_s: float = 20.0  # a turn whose model has not begun answering by then stops, and says why
+    first_token_s: float = 45.0  # a turn whose model has not begun answering by then stops, and says why
     first_words: bool = False  # a task's first turn goes without a picture when the window's list says enough
     keep_frames: bool = False  # with a log: keep the picture each turn sent, for training data (it shows the screen)
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan

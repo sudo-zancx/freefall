@@ -30,20 +30,22 @@ struct Island: View {
     private var leftWidth: CGFloat {
         switch phase {
         case .idle: return 0
-        case .active: return label.isEmpty ? 44 : 230
-        case .compose: return 300
-        case .review: return 260
+        case .active: return 44
+        case .compose: return 260
+        case .review: return 160
         }
     }
     private var rightWidth: CGFloat {
         switch phase {
         case .idle: return 0
         case .active: return buttons.isEmpty ? 44 : CGFloat(buttons.count) * 52 + 12
-        case .compose: return 44
-        case .review: return 150
+        case .compose: return 0
+        case .review: return 160
         }
     }
-    private var width: CGFloat { phase == .idle ? (notch?.width ?? Theme.Island.idlePill.width) : gap + leftWidth + rightWidth }
+    /// Both sides as wide as the wider one, so the gap stays exactly over the camera.
+    private var side: CGFloat { max(leftWidth, rightWidth) }
+    private var width: CGFloat { phase == .idle ? (notch?.width ?? Theme.Island.idlePill.width) : gap + 2 * side }
 
     private var buttons: [(String, String, () -> Void)] {
         var b: [(String, String, () -> Void)] = []
@@ -80,9 +82,9 @@ struct Island: View {
             Color.clear
         } else {
             HStack(spacing: 0) {
-                left.frame(width: leftWidth, alignment: .leading).clipped()
+                left.frame(width: side, alignment: .leading).clipped()
                 Color.clear.frame(width: gap)
-                right.frame(width: rightWidth, alignment: .trailing).clipped()
+                right.frame(width: side, alignment: .trailing).clipped()
             }
             .transition(.opacity)
         }
@@ -100,13 +102,9 @@ struct Island: View {
         default:
             HStack(spacing: 9) {
                 IslandMotion(model: model, time: time).frame(width: 22)
-                if !label.isEmpty {
-                    Text(label).font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(model.state == .error ? Theme.Island.error : Theme.Island.text)
-                        .lineLimit(1).truncationMode(.tail)
-                }
             }
-            .padding(.leading, 14)
+            .padding(.leading, 12)
+            .accessibilityLabel(label.isEmpty ? model.state.word : label)
         }
     }
 
