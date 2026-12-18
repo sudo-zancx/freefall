@@ -99,6 +99,7 @@ class OpenAICompatibleProvider:
         self.video_edge = video_edge
         self.video_frames = max(4, video_frames)  # video readers sample at least 4 frames
         self.video_history = max(1, video_history)
+        self.still_only = False  # one picture per look instead of a clip (set after a slow look)
         self.video_fps = 2
         self._name = f"freefall-{secrets.token_hex(6)}"
         self._system: str | None = None
@@ -193,7 +194,7 @@ class OpenAICompatibleProvider:
         moving. A still costs half a clip to read (Basalt 0.7.3, 640 px:
         590 ms against 1,095 ms to the first token)."""
         seen = list({f.seq: f for f in screen}.values())
-        if len(seen) >= len(screen) > 1:  # another picture at every sample time: something plays
+        if not self.still_only and len(seen) >= len(screen) > 1:  # another picture at every sample time: something plays
             return self._clip_part(screen)
         last = screen[-1]
         jpeg = clips._scaled_jpeg(last, clips._fit(last.width, last.height, self.video_edge), 75)
@@ -203,6 +204,30 @@ class OpenAICompatibleProvider:
         data, _w, _h = clips.clip_from_frames(screen, edge=self.video_edge, count=self.video_frames, fps=self.video_fps)
         url = f"data:{clips.MIME};base64," + base64.b64encode(data).decode("ascii")
         return {"type": "video_url", "video_url": {"url": url}, "fps": self.video_fps, "max_frames": self.video_frames}
+
+    def compact(self, keep: int = 0) -> int:
+        """Auto-compaction: every screen in the conversation but the newest `keep` (default
+        KEEP_SCREENS) becomes a few words. What was said and done stays; the pictures, which the
+        server holds in memory for as long as the conversation runs, go. Returns how many went."""
+        keep = keep or KEEP_SCREENS
+        seen, gone = 0, 0
+        for m in reversed(self._turns):
+            if m.get("role") != "user" or not isinstance(m.get("content"), list):
+                continue
+            parts = []
+            for p in m["content"]:
+                if p.get("type") in ("image_url", "video_url"):
+                    seen += 1
+                    if seen > keep:
+                        gone += 1
+                        p = {"type": "text", "text": "(an earlier screen, no longer shown)"}
+                parts.append(p)
+            m["content"] = parts
+        return gone
+
+    def screens_held(self) -> int:
+        return sum(1 for m in self._turns if m.get("role") == "user" and isinstance(m.get("content"), list)
+                   for p in m["content"] if p.get("type") in ("image_url", "video_url"))
 
     def _ahead_messages(self) -> list[dict]:
         """The read-aheads as the conversation holds them: each picture, then ACK."""
@@ -421,10 +446,21 @@ class OpenAICompatibleProvider:
             said = clean_reply("".join(reply))
             if video_turn is not None and said and not self.timing.cut:
                 self._turns += video_turn + [{"role": "assistant", "content": said}]
+                if self.screens_held() > 2 * KEEP_SCREENS:
+                    # Compacting rewrites the conversation, so the server reads it again once:
+                    # done in batches, not every turn, that read is rare and the memory stays bounded.
+                    self.compact()
+                ft, st = self.timing.first_token_at, self.timing.request_start
+                if ft and st and ft - st > SLOW_LOOK_S and not self.still_only:
+                    self.still_only = True  # the server is struggling: one picture per look from now on
                 self._last_seq = max(self._last_seq, video_seq)
                 self._pending = []
                 self._pending_seq = max(self._pending_seq, video_seq)
         self.timing.mark_done()
+
+
+KEEP_SCREENS = 3  # screens the running conversation keeps; older ones become a few words (see compact)
+SLOW_LOOK_S = 8.0  # a look whose first word took longer than this switches to one picture per look
 
 
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
