@@ -377,6 +377,7 @@ class Brain:
         self._acted_unseen = False  # an action ran this turn; its result is not in any frame the model has read
         self._empty_dones = 0
         self._seen_ok = False  # an expect after the last action of this reply was seen: its done needs no other look
+        self._opened = ""  # the app the last action opened and saw in front
         self._since_expect: set[str] = set()  # what this reply did since its last expect
         self._last_dispatch_t: float | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -974,6 +975,12 @@ class Brain:
             elif not self.confirmed and (len(self.task) > 120 or not cmd.args["text"].strip() and not self.said and not self.cfg.dry_run and self.cfg.text_turns) and not again:
                 self.print("  done held: nothing has been done for this request")
                 self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
+            elif not cmd.args["text"].strip() and self._opened and not self._acted_unseen and len(self.task) <= 60:
+                # A short request to open an app, confirmed in front: the done can say so itself.
+                # Another look only to put that into words cost two turns (8-10 s live).
+                cmd.args["text"] = f"{self._opened} is open."
+                self._done_summary = cmd.args["text"]
+                self._answers.append(cmd.args["text"])
             elif not cmd.args["text"].strip() and self.confirmed and self.order is not False and self._empty_dones < 2:
                 self._empty_dones += 1  # a done that says nothing tells the user nothing
                 self.print("  done held: it says nothing")
@@ -1089,6 +1096,7 @@ class Brain:
             # without another look (the look cost a whole turn, 2.6-4 s on the MacBook engine).
             seen_open = cmd.verb == "open" and res.error is None and not res.note and not self.cfg.dry_run and not re.search(r"[./:~]", cmd.args.get("text", "") or "")
             self._acted_unseen = self._acted_unseen or (cmd.verb != "glide" and not seen_open)
+            self._opened = cmd.args.get("text", "") if seen_open else ""
             self._seen_ok = False
             self._since_expect.add(cmd.verb)
         # The gate reads these lines as context, so no words of an error go in: one
