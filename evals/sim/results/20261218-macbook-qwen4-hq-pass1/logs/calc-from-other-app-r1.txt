@@ -1,0 +1,68 @@
+task calc-from-other-app: Open Calculator and work out 37 plus 58
+result: done PASS (front Calculator; display '95')
+answer: 37 plus 58 is 95.
+before the model: open "Calculator" (ok)
+--- reply 1 (first token 1665 ms)
+type "37+58"
+press return
+expect "95"
+done "37 plus 58 is 95."
+--- steps
+open "Calculator" -> ok
+type "37+58" -> ok
+press return -> ok
+done "37 plus 58 is 95." -> ok
+--- brain
+turn 1: frame #2 age 462 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type "37+58"
+  posted: unicode('3') unicode('7') unicode('+') unicode('5') unicode('8')
+  gate: allow risk=0.00 (local, 0 ms) | obs=462 net=21 inf=1645 line=794 disp=0 app=- fb=- total=2923 ms
+cmd 1.2  press return
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=462 net=21 inf=2440 line=25 disp=0 app=- fb=- total=2948 ms
+cmd 1.3  expect "95"
+  expect seen after 0 ms: 95
+cmd 1.4  done "37 plus 58 is 95."
+  gate: allow | obs=462 net=21 inf=2491 line=75 disp=0 app=- fb=- total=3050 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "95",
+   "value": "95"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

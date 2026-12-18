@@ -1,0 +1,120 @@
+task mail-sum: Add up the two prices in the Northwind Traders email with the Calculator and tell me the total.
+result: done PASS (display '46.75'; answer has '46.75')
+answer: The two prices add up to £46.75.
+--- reply 1 (first token 668 ms)
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+press "Northwind Traders — Your order has shipped"
+--- reply 2 (first token 943 ms)
+plan "1 [open] open the Northwind Traders email; 2 [open] read the two prices; 3 [open] add them in Calculator; 4 [open] report the total"
+tick 1
+tick 2
+note "Desk lamp £34.50, Cable set £12.25"
+open "Calculator"
+type "34.50+12.25"
+press return
+expect "46.75"
+done "The two prices add up to £46.75."
+--- reply 3 (first token 556 ms)
+tick 3
+tick 4
+done "The two prices add up to £46.75."
+--- reply 4 (first token 599 ms)
+done "The two prices add up to £46.75."
+--- steps
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total" -> ok
+press "Northwind Traders — Your order has shipped" -> ok
+plan "1 [open] open the Northwind Traders email; 2 [open] read the two prices; 3 [open] add them in Calculator; 4 [open] report the total" -> ok
+tick 1 -> ok
+tick 2 -> ok
+note "Desk lamp £34.50, Cable set £12.25" -> ok
+open "Calculator" -> ok
+type "34.50+12.25" -> ok
+press return -> ok
+done "The two prices add up to £46.75." -> ok
+tick 3 -> ok
+tick 4 -> ok
+done "The two prices add up to £46.75." -> ok
+done "The two prices add up to £46.75." -> ok
+--- brain
+turn 1: frame #1 age 536 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+  gate: allow | obs=536 net=31 inf=638 line=140 disp=0 app=- fb=- total=1345 ms
+cmd 1.2  press "Northwind Traders — Your order has shipped"
+  gate: allow risk=0.00 (local, 0 ms) | obs=536 net=31 inf=778 line=44 disp=0 app=- fb=- total=1390 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 127 ms, 900x560, 30 KB -> openai-compatible:qwen4-hq
+cmd 2.1  plan "1 [open] open the Northwind Traders email; 2 [open] read the two prices; 3 [open] add them in Calculator; 4 [open] report the total"
+  gate: allow | obs=127 net=40 inf=904 line=130 disp=0 app=- fb=- total=1200 ms
+cmd 2.2  tick 1
+  gate: allow | obs=127 net=40 inf=1034 line=39 disp=0 app=- fb=- total=1239 ms
+cmd 2.3  tick 2
+  gate: allow | obs=127 net=40 inf=1073 line=16 disp=0 app=- fb=- total=1255 ms
+cmd 2.4  note "Desk lamp £34.50, Cable set £12.25"
+  gate: allow | obs=127 net=40 inf=1089 line=98 disp=0 app=- fb=- total=1354 ms
+cmd 2.5  open "Calculator"
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=40 inf=1187 line=15 disp=1 app=- fb=- total=1369 ms
+cmd 2.6  type "34.50+12.25"
+  posted: unicode('3') unicode('4') unicode('.') unicode('5') unicode('0') unicode('+') unicode('1') unicode('2') unicode('.') unicode('2') unicode('5')
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=40 inf=1203 line=65 disp=1 app=- fb=- total=1435 ms
+cmd 2.7  press return
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=40 inf=1269 line=0 disp=0 app=- fb=- total=1436 ms
+cmd 2.8  expect "46.75"
+  expect seen after 0 ms: 46.75
+cmd 2.9  done "The two prices add up to £46.75."
+  done held: 2 step(s) of the plan open
+  gate: allow | obs=127 net=40 inf=1313 line=80 disp=0 app=- fb=- total=1559 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #4 age 126 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq
+cmd 3.1  tick 3
+  gate: allow | obs=126 net=359 inf=527 line=14 disp=0 app=- fb=- total=1026 ms
+cmd 3.2  tick 4
+  gate: allow | obs=126 net=359 inf=541 line=0 disp=0 app=- fb=- total=1026 ms
+cmd 3.3  done "The two prices add up to £46.75."
+  done held: one look over the whole job
+  gate: allow | obs=126 net=359 inf=557 line=34 disp=91 app=- fb=- total=1167 ms
+turn 4: frame #4 age 1168 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "The two prices add up to £46.75."
+  gate: allow | obs=1168 net=29 inf=570 line=62 disp=0 app=- fb=- total=1830 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "46.75",
+   "value": "46.75"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": "Northwind Traders"
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

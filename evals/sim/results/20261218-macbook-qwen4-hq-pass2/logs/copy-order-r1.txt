@@ -1,0 +1,112 @@
+task copy-order: Copy the order number from the Northwind Traders email into the Order number field of the Returns form. Don't submit yet.
+result: done PASS (returns form ok; nothing submitted)
+answer: KX-4471-B is in the Order number field.
+--- reply 1 (first token 642 ms)
+plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form."
+press "Northwind Traders — Your order has shipped"
+expect "Northwind Traders"
+--- reply 2 (first token 885 ms)
+plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form."
+note "Order number: KX-4471-B"
+open "Returns"
+type in "Order number" "KX-4471-B"
+--- reply 3 (first token 785 ms)
+done "KX-4471-B is in the Order number field."
+--- reply 4 (first token 488 ms)
+tick 1
+tick 2
+tick 3
+done "KX-4471-B is in the Order number field."
+--- reply 5 (first token 530 ms)
+done "KX-4471-B is in the Order number field."
+--- steps
+plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form." -> ok
+press "Northwind Traders — Your order has shipped" -> ok
+plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form." -> ok
+note "Order number: KX-4471-B" -> ok
+open "Returns" -> ok
+type in "Order number" "KX-4471-B" -> ok
+done "KX-4471-B is in the Order number field." -> ok
+tick 1 -> ok
+tick 2 -> ok
+tick 3 -> ok
+done "KX-4471-B is in the Order number field." -> ok
+done "KX-4471-B is in the Order number field." -> ok
+--- brain
+turn 1: frame #1 age 556 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form."
+  gate: allow | obs=556 net=32 inf=610 line=120 disp=0 app=- fb=- total=1319 ms
+cmd 1.2  press "Northwind Traders — Your order has shipped"
+  gate: allow risk=0.00 (local, 0 ms) | obs=556 net=32 inf=731 line=45 disp=0 app=- fb=- total=1365 ms
+cmd 1.3  expect "Northwind Traders"
+  expect seen after 0 ms: Northwind Traders
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 128 ms, 900x560, 30 KB -> openai-compatible:qwen4-hq
+cmd 2.1  plan "Open the Northwind Traders email; read the order number; type it into the Order number field of the Returns form."
+  gate: allow | obs=128 net=36 inf=850 line=43 disp=0 app=- fb=- total=1056 ms
+cmd 2.2  note "Order number: KX-4471-B"
+  gate: allow | obs=128 net=36 inf=893 line=65 disp=0 app=- fb=- total=1121 ms
+cmd 2.3  open "Returns"
+  gate: allow risk=0.00 (local, 0 ms) | obs=128 net=36 inf=958 line=36 disp=0 app=- fb=- total=1158 ms
+cmd 2.4  type in "Order number" "KX-4471-B"
+  gate: allow risk=0.00 (local, 0 ms) | obs=128 net=36 inf=995 line=63 disp=0 app=- fb=- total=1221 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #4 age 128 ms, 470x330, 11 KB -> openai-compatible:qwen4-hq
+cmd 3.1  done "KX-4471-B is in the Order number field."
+  done held: 3 step(s) of the plan open
+  gate: allow | obs=128 net=434 inf=754 line=82 disp=0 app=- fb=- total=1398 ms
+turn 4: frame #4 age 1399 ms, 470x330, 11 KB -> openai-compatible:qwen4-hq
+cmd 4.1  tick 1
+  gate: allow | obs=1399 net=28 inf=460 line=14 disp=0 app=- fb=- total=1902 ms
+cmd 4.2  tick 2
+  gate: allow | obs=1399 net=28 inf=476 line=11 disp=0 app=- fb=- total=1915 ms
+cmd 4.3  tick 3
+  gate: allow | obs=1399 net=28 inf=488 line=2 disp=0 app=- fb=- total=1917 ms
+cmd 4.4  done "KX-4471-B is in the Order number field."
+  done held: one look over the whole job
+  gate: allow | obs=1399 net=28 inf=490 line=46 disp=0 app=- fb=- total=1963 ms
+turn 5: frame #4 age 1964 ms, 470x330, 11 KB -> openai-compatible:qwen4-hq
+cmd 5.1  done "KX-4471-B is in the Order number field."
+  gate: allow | obs=1964 net=31 inf=500 line=59 disp=0 app=- fb=- total=2554 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Returns",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": "Northwind Traders"
+  },
+  "Returns": {
+   "values": {
+    "order": "KX-4471-B",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": "order"
+  }
+ }
+}

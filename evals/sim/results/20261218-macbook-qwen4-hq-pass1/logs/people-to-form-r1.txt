@@ -1,0 +1,130 @@
+task people-to-form: Sign Ada Lovelace up in the Sign Up form, using her email from People, Free plan, terms accepted, and submit.
+result: max_turns PASS (submitted [{'name': 'Ada Lovelace', 'email': 'ada.lovelace@example.org', 'plan': 'Free'}])
+answer: 
+--- reply 1 (first token 604 ms)
+plan "Find Ada Lovelace's email in People; fill the Sign Up form with her details, Free plan, accept terms; submit."
+open "People"
+find "Ada Lovelace"
+--- reply 2 (first token 1049 ms)
+press "Ada Lovelace"
+--- reply 3 (first token 513 ms)
+note "Ada Lovelace email: ada.lovelace@example.org"
+open "Forms"
+--- reply 4 (first token 955 ms)
+type in "Name" "Ada Lovelace"
+type in "Email" "ada.lovelace@example.org"
+press "I agree to the terms"
+press "Submit"
+--- reply 5 (first token 920 ms)
+done "Ada Lovelace is signed up for the Free plan."
+--- reply 6 (first token 498 ms)
+tick 1
+tick 2
+tick 3
+done "Ada Lovelace is signed up for the Free plan."
+--- steps
+plan "Find Ada Lovelace's email in People; fill the Sign Up form with her details, Free plan, accept terms; submit." -> ok
+open "People" -> ok
+find "Ada Lovelace" -> ok (1 place(s): Ada Lovelace)
+press "Ada Lovelace" -> ok
+note "Ada Lovelace email: ada.lovelace@example.org" -> ok
+open "Forms" -> ok
+type in "Name" "Ada Lovelace" -> ok
+type in "Email" "ada.lovelace@example.org" -> ok
+press "I agree to the terms" -> ok
+press "Submit" -> ok
+done "Ada Lovelace is signed up for the Free plan." -> ok
+tick 1 -> ok
+tick 2 -> ok
+tick 3 -> ok
+done "Ada Lovelace is signed up for the Free plan." -> ok
+--- brain
+turn 1: frame #1 age 527 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "Find Ada Lovelace's email in People; fill the Sign Up form with her details, Free plan, accept terms; submit."
+  gate: allow | obs=527 net=28 inf=578 line=165 disp=0 app=- fb=- total=1297 ms
+cmd 1.2  open "People"
+  gate: allow risk=0.50 (local, 0 ms) | obs=527 net=28 inf=742 line=27 disp=0 app=- fb=- total=1324 ms
+cmd 1.3  find "Ada Lovelace"
+  gate: allow | obs=527 net=28 inf=770 line=48 disp=0 app=- fb=- total=1372 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 126 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 2.1  press "Ada Lovelace"
+  gate: allow risk=0.50 (local, 0 ms) | obs=126 net=38 inf=1012 line=42 disp=0 app=- fb=- total=1218 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #3 age 134 ms, 880x600, 35 KB -> openai-compatible:qwen4-hq
+cmd 3.1  note "Ada Lovelace email: ada.lovelace@example.org"
+  gate: allow | obs=134 net=464 inf=483 line=70 disp=0 app=- fb=- total=1152 ms
+cmd 3.2  open "Forms"
+  gate: allow risk=0.00 (local, 0 ms) | obs=134 net=464 inf=554 line=30 disp=0 app=- fb=- total=1183 ms
+early step_done p=0.50 (0 ms)
+turn 4: frame #4 age 127 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 4.1  type in "Name" "Ada Lovelace"
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=146 inf=810 line=51 disp=0 app=- fb=- total=1134 ms
+cmd 4.2  type in "Email" "ada.lovelace@example.org"
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=146 inf=861 line=19 disp=0 app=- fb=- total=1153 ms
+cmd 4.3  press "I agree to the terms"
+cmd 4.4  press "Submit"
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=146 inf=896 line=30 disp=0 app=- fb=- total=1199 ms
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=146 inf=927 line=10 disp=0 app=- fb=- total=1210 ms
+early step_done p=0.50 (0 ms)
+turn 5: frame #6 age 128 ms, 520x400, 18 KB -> openai-compatible:qwen4-hq
+cmd 5.1  done "Ada Lovelace is signed up for the Free plan."
+  done held: 3 step(s) of the plan open
+  gate: allow | obs=128 net=582 inf=777 line=66 disp=0 app=- fb=- total=1553 ms
+turn 6: frame #6 age 1554 ms, 520x400, 18 KB -> openai-compatible:qwen4-hq
+cmd 6.1  tick 1
+  gate: allow | obs=1554 net=42 inf=457 line=32 disp=0 app=- fb=- total=2084 ms
+cmd 6.2  tick 2
+  gate: allow | obs=1554 net=42 inf=488 line=0 disp=0 app=- fb=- total=2084 ms
+cmd 6.3  tick 3
+  gate: allow | obs=1554 net=42 inf=489 line=17 disp=0 app=- fb=- total=2101 ms
+cmd 6.4  done "Ada Lovelace is signed up for the Free plan."
+  done held: one look over the whole job
+  gate: allow | obs=1554 net=42 inf=506 line=32 disp=0 app=- fb=- total=2133 ms
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": "Ada Lovelace",
+   "offset": 1,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "Ada Lovelace",
+    "email": "ada.lovelace@example.org",
+    "plan": "Free",
+    "terms": "1"
+   },
+   "status": "Thanks, Ada Lovelace! You're signed up for Free.",
+   "submitted": [
+    {
+     "name": "Ada Lovelace",
+     "email": "ada.lovelace@example.org",
+     "plan": "Free"
+    }
+   ],
+   "focus": "email"
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

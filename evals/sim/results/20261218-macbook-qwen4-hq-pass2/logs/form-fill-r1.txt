@@ -1,0 +1,86 @@
+task form-fill: Sign me up in the Sign Up form: name Jo Park, email jo@example.com, the Pro plan, accept the terms and submit it.
+result: done PASS (submitted [{'name': 'Jo Park', 'email': 'jo@example.com', 'plan': 'Pro'}])
+answer: Signed up as Jo Park on the Pro plan.
+--- reply 1 (first token 628 ms)
+type in "Name" "Jo Park"
+type in "Email" "jo@example.com"
+press "Plan"
+press "Pro"
+press "I agree to the terms"
+press "Submit"
+--- reply 2 (first token 675 ms)
+done "Signed up as Jo Park on the Pro plan."
+--- steps
+type in "Name" "Jo Park" -> ok
+type in "Email" "jo@example.com" -> ok
+press "Plan" -> ok
+press "Pro" -> ok
+press "I agree to the terms" -> ok
+press "Submit" -> ok
+done "Signed up as Jo Park on the Pro plan." -> ok
+--- brain
+turn 1: frame #1 age 631 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type in "Name" "Jo Park"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=598 line=52 disp=0 app=- fb=- total=1313 ms
+cmd 1.2  type in "Email" "jo@example.com"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=651 line=65 disp=0 app=- fb=- total=1379 ms
+cmd 1.3  press "Plan"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=716 line=22 disp=0 app=- fb=- total=1401 ms
+cmd 1.4  press "Pro"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=739 line=57 disp=0 app=- fb=- total=1458 ms
+cmd 1.5  press "I agree to the terms"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=796 line=17 disp=0 app=- fb=- total=1475 ms
+cmd 1.6  press "Submit"
+  gate: allow risk=0.50 (local, 0 ms) | obs=632 net=31 inf=813 line=59 disp=0 app=- fb=- total=1534 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #5 age 125 ms, 520x400, 17 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Signed up as Jo Park on the Pro plan."
+  gate: allow | obs=126 net=52 inf=623 line=191 disp=154 app=- fb=- total=1146 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "Jo Park",
+    "email": "jo@example.com",
+    "plan": "Pro",
+    "terms": "1"
+   },
+   "status": "Thanks, Jo Park! You're signed up for Pro.",
+   "submitted": [
+    {
+     "name": "Jo Park",
+     "email": "jo@example.com",
+     "plan": "Pro"
+    }
+   ],
+   "focus": "email"
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "label": "qwen4-hq-pass1",
+ "provider": "openai-compatible:qwen4-hq",
+ "screen_input": "video",
+ "video_edge": 640,
+ "max_edge": 1280,
+ "tasks": 22,
+ "repeat": 1,
+ "started": "20261218-155908",
+ "view": "window"
+}

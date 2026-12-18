@@ -1,0 +1,258 @@
+{
+ "overall": {
+  "runs": 22,
+  "passed": 20,
+  "success_rate": 0.909,
+  "mean_turns": 2.82,
+  "mean_model_calls": 4.5,
+  "median_s": 2.71,
+  "p90_s": 18.137,
+  "median_first_action_s": 0.783,
+  "median_first_token_ms": 730.5,
+  "p90_first_token_ms": 5520.3,
+  "median_first_turn_first_token_ms": 638.0
+ },
+ "one_step": {
+  "runs": 5,
+  "passed": 5,
+  "success_rate": 1.0,
+  "mean_turns": 1.6,
+  "mean_model_calls": 2.6,
+  "median_s": 1.845,
+  "p90_s": 2.18,
+  "median_first_action_s": 0.603
+ },
+ "multi_step": {
+  "runs": 17,
+  "passed": 15,
+  "success_rate": 0.882,
+  "mean_turns": 3.18,
+  "mean_model_calls": 5.06,
+  "median_s": 5.25,
+  "p90_s": 19.773,
+  "median_first_action_s": 0.798
+ },
+ "by_task": {
+  "calc-multiply": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 1,
+   "mean_model_calls": 2,
+   "median_s": 7.999,
+   "p90_s": 7.999,
+   "median_first_action_s": 7.809
+  },
+  "calc-buttons": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 1.893,
+   "p90_s": 1.893,
+   "median_first_action_s": 0.0
+  },
+  "calc-divide": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 1,
+   "mean_model_calls": 2,
+   "median_s": 0.851,
+   "p90_s": 0.851,
+   "median_first_action_s": 0.652
+  },
+  "calc-clear": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 1.802,
+   "p90_s": 1.802,
+   "median_first_action_s": 0.598
+  },
+  "calc-chain": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 4,
+   "mean_model_calls": 8,
+   "median_s": 18.89,
+   "p90_s": 18.89,
+   "median_first_action_s": 0.679
+  },
+  "calc-from-other-app": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 1,
+   "mean_model_calls": 2,
+   "median_s": 2.674,
+   "p90_s": 2.674,
+   "median_first_action_s": 0.0
+  },
+  "people-phone": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 2.183,
+   "p90_s": 2.183,
+   "median_first_action_s": 0.768
+  },
+  "people-email-by-role": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 5,
+   "mean_model_calls": 8,
+   "median_s": 7.39,
+   "p90_s": 7.39,
+   "median_first_action_s": 0.825
+  },
+  "people-count": {
+   "runs": 1,
+   "passed": 0,
+   "success_rate": 0.0,
+   "mean_turns": 6,
+   "mean_model_calls": 10,
+   "median_s": 41.529,
+   "p90_s": 41.529,
+   "median_first_action_s": 2.645
+  },
+  "people-open-card": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 2.07,
+   "p90_s": 2.07,
+   "median_first_action_s": 0.853
+  },
+  "people-last-row": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 10.161,
+   "p90_s": 10.161,
+   "median_first_action_s": 0.738
+  },
+  "form-fill": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 4,
+   "mean_model_calls": 5,
+   "median_s": 21.098,
+   "p90_s": 21.098,
+   "median_first_action_s": 13.434
+  },
+  "form-name-only": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 2.254,
+   "p90_s": 2.254,
+   "median_first_action_s": 1.028
+  },
+  "form-terms": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 1.845,
+   "p90_s": 1.845,
+   "median_first_action_s": 0.603
+  },
+  "form-plan": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 1.844,
+   "p90_s": 1.844,
+   "median_first_action_s": 0.591
+  },
+  "form-fix-email": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 1.981,
+   "p90_s": 1.981,
+   "median_first_action_s": 0.733
+  },
+  "mail-order-number": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 2,
+   "mean_model_calls": 3,
+   "median_s": 2.746,
+   "p90_s": 2.746,
+   "median_first_action_s": 1.25
+  },
+  "mail-sum": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 4,
+   "mean_model_calls": 5,
+   "median_s": 4.987,
+   "p90_s": 4.987,
+   "median_first_action_s": 1.09
+  },
+  "copy-order": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 4,
+   "mean_model_calls": 6,
+   "median_s": 5.25,
+   "p90_s": 5.25,
+   "median_first_action_s": 1.339
+  },
+  "return-submit": {
+   "runs": 1,
+   "passed": 0,
+   "success_rate": 0.0,
+   "mean_turns": 6,
+   "mean_model_calls": 11,
+   "median_s": 11.363,
+   "p90_s": 11.363,
+   "median_first_action_s": 0.902
+  },
+  "people-to-form": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 6,
+   "mean_model_calls": 9,
+   "median_s": 6.799,
+   "p90_s": 6.799,
+   "median_first_action_s": 0.798
+  },
+  "open-app": {
+   "runs": 1,
+   "passed": 1,
+   "success_rate": 1.0,
+   "mean_turns": 0,
+   "mean_model_calls": 1,
+   "median_s": 0.011,
+   "p90_s": 0.011,
+   "median_first_action_s": 0.0
+  }
+ },
+ "wall_s": 213.5
+}

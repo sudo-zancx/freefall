@@ -1,0 +1,60 @@
+task people-phone: Find Ada in the People directory and tell me her phone number.
+result: done PASS (answer has '+44 20 7946 0381')
+answer: Ada Lovelace's phone number is +44 20 7946 0381.
+--- reply 1 (first token 666 ms)
+press "Ada Lovelace"
+--- reply 2 (first token 661 ms)
+done "Ada Lovelace's phone number is +44 20 7946 0381."
+--- steps
+press "Ada Lovelace" -> ok
+done "Ada Lovelace's phone number is +44 20 7946 0381." -> ok
+--- brain
+turn 1: frame #1 age 566 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "Ada Lovelace"
+  gate: allow risk=0.00 (local, 0 ms) | obs=566 net=20 inf=648 line=34 disp=0 app=- fb=- total=1268 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 126 ms, 880x600, 35 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Ada Lovelace's phone number is +44 20 7946 0381."
+  gate: allow | obs=126 net=33 inf=629 line=115 disp=247 app=- fb=- total=1149 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "People",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": "Ada Lovelace",
+   "offset": 1,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

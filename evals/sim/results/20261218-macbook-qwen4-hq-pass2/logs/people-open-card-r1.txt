@@ -1,0 +1,60 @@
+task people-open-card: Show me Grace Hopper's card in People.
+result: done PASS (selected 'Grace Hopper')
+answer: Her card is on the screen.
+--- reply 1 (first token 714 ms)
+press "Grace Hopper"
+--- reply 2 (first token 732 ms)
+done "Her card is on the screen."
+--- steps
+press "Grace Hopper" -> ok
+done "Her card is on the screen." -> ok
+--- brain
+turn 1: frame #1 age 666 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "Grace Hopper"
+  gate: allow risk=0.00 (local, 0 ms) | obs=666 net=24 inf=692 line=85 disp=0 app=- fb=- total=1466 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 126 ms, 880x600, 35 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Her card is on the screen."
+  gate: allow | obs=126 net=36 inf=697 line=92 disp=185 app=- fb=- total=1137 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "People",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": "Grace Hopper",
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

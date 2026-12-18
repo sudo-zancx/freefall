@@ -1,0 +1,61 @@
+task form-name-only: Type Sam Lee into the Name field of the sign-up form. Don't submit it.
+result: done PASS (form ok; nothing submitted)
+answer: Sam Lee is in the Name field.
+--- reply 1 (first token 2557 ms)
+type in "Name" "Sam Lee"
+--- reply 2 (first token 10686 ms)
+done "Sam Lee is in the Name field."
+--- steps
+type in "Name" "Sam Lee" -> ok
+done "Sam Lee is in the Name field." -> ok
+--- brain
+turn 1: frame #1 age 620 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type in "Name" "Sam Lee"
+  gate: allow risk=0.00 (local, 0 ms) | obs=620 net=22 inf=2536 line=101 disp=0 app=- fb=- total=3280 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 127 ms, 520x400, 15 KB -> openai-compatible:qwen4-hq
+the model is reading: 10 s and no answer yet (http://127.0.0.1:8090/fast/v1)
+cmd 2.1  done "Sam Lee is in the Name field."
+  gate: allow | obs=126 net=8583 inf=2104 line=127 disp=0 app=- fb=- total=10940 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "Sam Lee",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": "name"
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

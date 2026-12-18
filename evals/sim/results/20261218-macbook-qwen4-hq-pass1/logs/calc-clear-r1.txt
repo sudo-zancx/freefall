@@ -1,0 +1,65 @@
+task calc-clear: Clear the calculator.
+result: done PASS (display '0')
+answer: Calculator is cleared.
+--- reply 1 (first token 573 ms)
+press "All Clear"
+done "Calculator is cleared."
+--- reply 2 (first token 625 ms)
+done "Calculator is cleared."
+--- steps
+press "All Clear" -> ok
+done "Calculator is cleared." -> ok
+done "Calculator is cleared." -> ok
+--- brain
+turn 1: frame #1 age 586 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "All Clear"
+  gate: allow risk=0.00 (local, 0 ms) | obs=586 net=20 inf=555 line=21 disp=0 app=- fb=- total=1182 ms
+cmd 1.2  done "Calculator is cleared."
+  done held: written before the result of this turn's actions was seen
+  gate: allow | obs=586 net=20 inf=576 line=82 disp=0 app=- fb=- total=1263 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 124 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Calculator is cleared."
+  gate: allow | obs=124 net=144 inf=481 line=54 disp=336 app=- fb=- total=1140 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

@@ -1,0 +1,67 @@
+task people-last-row: Scroll to the bottom of the contact list in People and tell me who is last.
+result: done PASS (answer has 'Samuel Young')
+answer: Samuel Young is the last contact.
+--- reply 1 (first token 664 ms)
+scroll down "People"
+--- reply 2 (first token 827 ms)
+scroll down "People"
+--- reply 3 (first token 590 ms)
+done "Samuel Young is the last contact."
+--- steps
+scroll down "People" -> ok
+scroll down "People" -> ok
+done "Samuel Young is the last contact." -> ok
+--- brain
+turn 1: frame #1 age 1316 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 1.1  scroll down "People"
+  gate: allow | obs=1316 net=24 inf=642 line=138 disp=0 app=- fb=- total=2120 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 126 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 2.1  scroll down "People"
+  gate: allow | obs=126 net=41 inf=787 line=24 disp=0 app=- fb=- total=978 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #3 age 127 ms, 880x600, 27 KB -> openai-compatible:qwen4-hq
+cmd 3.1  done "Samuel Young is the last contact."
+  gate: allow | obs=127 net=654 inf=546 line=96 disp=0 app=- fb=- total=1423 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "People",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 13,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

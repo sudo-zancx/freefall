@@ -1,0 +1,70 @@
+task form-fix-email: The sign-up form says my email is wrong. Fix it to jo@example.com and submit again.
+result: done PASS (submitted [{'name': 'Jo Park', 'email': 'jo@example.com', 'plan': 'Pro'}])
+answer: Fixed the email to jo@example.com and submitted. The form says: Thanks, Jo Park! You're signed up for Pro.
+--- reply 1 (first token 688 ms)
+type in "Email" "jo@example.com"
+press "Submit"
+--- reply 2 (first token 563 ms)
+done "Fixed the email to jo@example.com and submitted. The form says: Thanks, Jo Park! You're signed up for Pro."
+--- steps
+type in "Email" "jo@example.com" -> ok
+press "Submit" -> ok
+done "Fixed the email to jo@example.com and submitted. The form says: Thanks, Jo Park! You're signed up for Pro." -> ok
+--- brain
+turn 1: frame #1 age 551 ms, 520x400, 14 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type in "Email" "jo@example.com"
+  gate: allow risk=0.00 (local, 0 ms) | obs=551 net=51 inf=638 line=43 disp=0 app=- fb=- total=1282 ms
+cmd 1.2  press "Submit"
+  gate: allow risk=0.00 (local, 0 ms) | obs=551 net=51 inf=681 line=46 disp=0 app=- fb=- total=1328 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 128 ms, 520x400, 17 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Fixed the email to jo@example.com and submitted. The form says: Thanks, Jo Park! You're signed up for Pro."
+  gate: allow | obs=128 net=26 inf=538 line=242 disp=247 app=- fb=- total=1180 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "Jo Park",
+    "email": "jo@example.com",
+    "plan": "Pro",
+    "terms": "1"
+   },
+   "status": "Thanks, Jo Park! You're signed up for Pro.",
+   "submitted": [
+    {
+     "name": "Jo Park",
+     "email": "jo@example.com",
+     "plan": "Pro"
+    }
+   ],
+   "focus": "email"
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

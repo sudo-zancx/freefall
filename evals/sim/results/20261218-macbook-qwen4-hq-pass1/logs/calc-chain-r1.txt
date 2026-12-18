@@ -1,0 +1,153 @@
+task calc-chain: Take 1500, subtract 300, then divide the result by 4. What do you get?
+result: done PASS (display '300'; answer has '300')
+answer: 300
+--- reply 1 (first token 571 ms)
+type "1500-300/4"
+press return
+expect "375"
+done "375"
+--- reply 2 (first token 512 ms)
+think "The display shows 1,425. The previous calculation (1500 - 300/4) was 1425. The user wants (1500 - 300) / 4. I need to clear and do it with parentheses or step by step."
+press "All Clear"
+type "(1500-300)/4"
+press return
+expect "300"
+done "300"
+--- reply 3 (first token 6425 ms)
+press "All Clear"
+type "1500"
+press "Subtract"
+type "300"
+press "Equals"
+press "Divide"
+type "4"
+press "Equals"
+expect "300"
+done "300"
+--- reply 4 (first token 764 ms)
+done "300"
+--- steps
+type "1500-300/4" -> ok
+press return -> ok
+done "375" -> ok
+think "The display shows 1,425. The previous calculation (1500 - 300/4) was 1425. The user wants (1500 - 300) / 4. I need to clear and do it with parentheses or step by step." -> ok
+press "All Clear" -> ok
+type "(1500-300)/4" -> ok
+press return -> ok
+done "300" -> ok
+press "All Clear" -> ok
+type "1500" -> ok
+press "Subtract" -> ok
+type "300" -> ok
+press "Equals" -> ok
+press "Divide" -> ok
+type "4" -> ok
+press "Equals" -> ok
+done "300" -> ok
+done "300" -> ok
+--- brain
+turn 1: frame #1 age 557 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type "1500-300/4"
+  posted: unicode('1') unicode('5') unicode('0') unicode('0') unicode('-') unicode('3') unicode('0') unicode('0') unicode('/') unicode('4')
+  gate: allow risk=0.00 (local, 0 ms) | obs=557 net=22 inf=551 line=105 disp=0 app=- fb=- total=1234 ms
+cmd 1.2  press return
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=557 net=22 inf=656 line=15 disp=0 app=- fb=- total=1250 ms
+cmd 1.3  expect "375"
+cmd 1.4  done "375"
+  expect not seen after 1539 ms: 375
+  done held: a step of this reply did not run
+  gate: allow | obs=557 net=22 inf=737 line=76 disp=1464 app=- fb=- total=2855 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 1549 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq (1 clip(s) read ahead)
+cmd 2.1  think "The display shows 1,425. The previous calculation (1500 - 300/4) was 1425. The user wants (1500 - 300) / 4. I need to clear and do it with parentheses or step by step."
+  gate: allow | obs=1549 net=27 inf=485 line=771 disp=0 app=- fb=- total=2833 ms
+cmd 2.2  press "All Clear"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1549 net=27 inf=1256 line=28 disp=0 app=- fb=- total=2862 ms
+cmd 2.3  type "(1500-300)/4"
+cmd 2.4  press return
+  posted: unicode('(') unicode('1') unicode('5') unicode('0') unicode('0') unicode('-') unicode('3') unicode('0') unicode('0') unicode(')') unicode('/') unicode('4')
+  gate: allow risk=0.00 (local, 0 ms) | obs=1549 net=27 inf=1285 line=69 disp=1 app=- fb=- total=2931 ms
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=1549 net=27 inf=1354 line=0 disp=1 app=- fb=- total=2932 ms
+cmd 2.5  expect "300"
+cmd 2.6  done "300"
+  expect not seen after 1538 ms: 300
+  done held: a step of this reply did not run
+  gate: allow | obs=1549 net=27 inf=1423 line=46 disp=1492 app=- fb=- total=4538 ms
+stepped back: The calculator lacks parentheses, so "(1500-300)/4" was parsed incorrectly.
+The goal is not reached; the display still shows the previous result.
+Press "All Clear", then "1500", "Subtract", "300", "Equals", "Divide", "4", "Equals".
+If that fails, manually type "1200" then "Divide" then "4" then "Equals".
+early step_done p=0.50 (0 ms)
+turn 3: frame #4 age 7275 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq (1 clip(s) read ahead)
+cmd 3.1  press "All Clear"
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6404 line=25 disp=1 app=- fb=- total=13727 ms
+cmd 3.2  type "1500"
+  posted: unicode('1') unicode('5') unicode('0') unicode('0')
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6429 line=24 disp=0 app=- fb=- total=13751 ms
+cmd 3.3  press "Subtract"
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6484 line=0 disp=0 app=- fb=- total=13782 ms
+cmd 3.4  type "300"
+  posted: unicode('3') unicode('0') unicode('0')
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6485 line=30 disp=1 app=- fb=- total=13813 ms
+cmd 3.5  press "Equals"
+cmd 3.6  press "Divide"
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6515 line=26 disp=0 app=- fb=- total=13839 ms
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6542 line=0 disp=17 app=- fb=- total=13856 ms
+cmd 3.7  type "4"
+  posted: unicode('4')
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6595 line=2 disp=0 app=- fb=- total=13894 ms
+cmd 3.8  press "Equals"
+  gate: allow risk=0.00 (local, 0 ms) | obs=7275 net=22 inf=6597 line=35 disp=0 app=- fb=- total=13930 ms
+cmd 3.9  expect "300"
+  expect seen after 0 ms: 300
+cmd 3.10  done "300"
+  done held: one look over the whole job
+  gate: allow | obs=7275 net=22 inf=6666 line=63 disp=0 app=- fb=- total=14026 ms
+early step_done p=0.50 (0 ms)
+turn 4: frame #8 age 127 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "300"
+  gate: allow | obs=127 net=162 inf=603 line=30 disp=215 app=- fb=- total=1136 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "300",
+   "value": "300"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

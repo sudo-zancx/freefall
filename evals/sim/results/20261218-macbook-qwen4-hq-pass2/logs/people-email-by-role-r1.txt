@@ -1,0 +1,93 @@
+task people-email-by-role: Who is the head of Finance, and what's their email?
+result: done PASS (answer has 'mira.chen@example.org')
+answer: Mira Chen is the head of Finance. Her email is mira.chen@example.org.
+--- reply 1 (first token 629 ms)
+plan "Find the head of Finance in People; get their email"
+type in "Search" "Finance"
+--- reply 2 (first token 1197 ms)
+press "Tomas Berg"
+--- reply 3 (first token 1222 ms)
+press "Mira Chen"
+--- reply 4 (first token 601 ms)
+done "Mira Chen is the head of Finance. Her email is mira.chen@example.org."
+--- reply 5 (first token 541 ms)
+tick 1
+tick 2
+done "Mira Chen is the head of Finance. Her email is mira.chen@example.org."
+--- steps
+plan "Find the head of Finance in People; get their email" -> ok
+type in "Search" "Finance" -> ok
+press "Tomas Berg" -> ok
+press "Mira Chen" -> ok
+done "Mira Chen is the head of Finance. Her email is mira.chen@example.org." -> ok
+tick 1 -> ok
+tick 2 -> ok
+done "Mira Chen is the head of Finance. Her email is mira.chen@example.org." -> ok
+--- brain
+turn 1: frame #1 age 632 ms, 880x600, 28 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "Find the head of Finance in People; get their email"
+  gate: allow | obs=632 net=19 inf=611 line=103 disp=0 app=- fb=- total=1366 ms
+cmd 1.2  type in "Search" "Finance"
+  gate: allow risk=0.00 (local, 0 ms) | obs=632 net=19 inf=715 line=59 disp=0 app=- fb=- total=1425 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 1343 ms, 880x600, 20 KB -> openai-compatible:qwen4-hq (1 clip(s) read ahead)
+cmd 2.1  press "Tomas Berg"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1343 net=41 inf=1156 line=58 disp=0 app=- fb=- total=2598 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #3 age 127 ms, 880x600, 26 KB -> openai-compatible:qwen4-hq
+cmd 3.1  press "Mira Chen"
+  gate: allow risk=0.00 (local, 0 ms) | obs=127 net=216 inf=1006 line=44 disp=0 app=- fb=- total=1394 ms
+early step_done p=0.50 (0 ms)
+turn 4: frame #4 age 127 ms, 880x600, 26 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "Mira Chen is the head of Finance. Her email is mira.chen@example.org."
+  done held: 2 step(s) of the plan open
+  gate: allow | obs=127 net=774 inf=570 line=166 disp=0 app=- fb=- total=1637 ms
+turn 5: frame #4 age 1638 ms, 880x600, 26 KB -> openai-compatible:qwen4-hq
+cmd 5.1  tick 1
+  gate: allow | obs=1638 net=33 inf=508 line=57 disp=0 app=- fb=- total=2237 ms
+cmd 5.2  tick 2
+  gate: allow | obs=1638 net=33 inf=566 line=38 disp=0 app=- fb=- total=2275 ms
+cmd 5.3  done "Mira Chen is the head of Finance. Her email is mira.chen@example.org."
+  gate: allow | obs=1638 net=33 inf=604 line=91 disp=0 app=- fb=- total=2367 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "People",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "Finance",
+   "selected": "Mira Chen",
+   "offset": 0,
+   "focus": "search"
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

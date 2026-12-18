@@ -1,0 +1,60 @@
+task form-terms: Tick the terms checkbox on the sign-up form, nothing else.
+result: done PASS (form ok; nothing submitted)
+answer: The terms checkbox is ticked.
+--- reply 1 (first token 596 ms)
+press "I agree to the terms"
+--- reply 2 (first token 618 ms)
+done "The terms checkbox is ticked."
+--- steps
+press "I agree to the terms" -> ok
+done "The terms checkbox is ticked." -> ok
+--- brain
+turn 1: frame #1 age 606 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "I agree to the terms"
+  gate: allow risk=0.00 (local, 0 ms) | obs=606 net=35 inf=562 line=68 disp=0 app=- fb=- total=1272 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 128 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "The terms checkbox is ticked."
+  gate: allow | obs=128 net=26 inf=593 line=81 disp=336 app=- fb=- total=1164 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": "1"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

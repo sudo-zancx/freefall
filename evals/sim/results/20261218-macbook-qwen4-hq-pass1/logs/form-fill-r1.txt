@@ -1,0 +1,125 @@
+task form-fill: Sign me up in the Sign Up form: name Jo Park, email jo@example.com, the Pro plan, accept the terms and submit it.
+result: done PASS (submitted [{'name': 'Jo Park', 'email': 'jo@example.com', 'plan': 'Pro'}])
+answer: Signed up as Jo Park on the Pro plan.
+--- reply 1 (first token 13117 ms)
+plan "fill name and email; set plan to Pro; tick terms; submit; confirm"
+type in "Name" "Jo Park"
+type in "Email" "jo@example.com"
+press "Plan"
+press "Pro"
+press "I agree to the terms"
+press "Submit"
+--- reply 2 (first token 5644 ms)
+done "Signed up as Jo Park on the Pro plan."
+--- reply 3 (first token 570 ms)
+tick 1
+tick 2
+tick 3
+tick 4
+tick 5
+done "Signed up as Jo Park on the Pro plan."
+--- reply 4 (first token 727 ms)
+done "Signed up as Jo Park on the Pro plan."
+--- steps
+plan "fill name and email; set plan to Pro; tick terms; submit; confirm" -> ok
+type in "Name" "Jo Park" -> ok
+type in "Email" "jo@example.com" -> ok
+press "Plan" -> ok
+press "Pro" -> ok
+press "I agree to the terms" -> ok
+press "Submit" -> ok
+done "Signed up as Jo Park on the Pro plan." -> ok
+tick 1 -> ok
+tick 2 -> ok
+tick 3 -> ok
+tick 4 -> ok
+tick 5 -> ok
+done "Signed up as Jo Park on the Pro plan." -> ok
+done "Signed up as Jo Park on the Pro plan." -> ok
+--- brain
+turn 1: frame #1 age 4804 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+the model is reading: 10 s and no answer yet (http://127.0.0.1:8090/fast/v1)
+cmd 1.1  plan "fill name and email; set plan to Pro; tick terms; submit; confirm"
+  gate: allow | obs=4804 net=8536 inf=4582 line=283 disp=0 app=- fb=- total=18205 ms
+cmd 1.2  type in "Name" "Jo Park"
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4866 line=31 disp=0 app=- fb=- total=18236 ms
+cmd 1.3  type in "Email" "jo@example.com"
+cmd 1.4  press "Plan"
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4897 line=43 disp=0 app=- fb=- total=18279 ms
+cmd 1.5  press "Pro"
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4940 line=2 disp=16 app=- fb=- total=18297 ms
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4942 line=16 disp=10 app=- fb=- total=18308 ms
+cmd 1.6  press "I agree to the terms"
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4958 line=35 disp=0 app=- fb=- total=18333 ms
+cmd 1.7  press "Submit"
+  gate: allow risk=0.50 (local, 0 ms) | obs=4804 net=8536 inf=4993 line=39 disp=0 app=- fb=- total=18372 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #4 age 126 ms, 520x400, 17 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "Signed up as Jo Park on the Pro plan."
+  done held: 5 step(s) of the plan open
+  gate: allow | obs=126 net=4977 inf=667 line=119 disp=0 app=- fb=- total=5889 ms
+turn 3: frame #4 age 5890 ms, 520x400, 17 KB -> openai-compatible:qwen4-hq
+cmd 3.1  tick 1
+  gate: allow | obs=5890 net=37 inf=534 line=23 disp=0 app=- fb=- total=6483 ms
+cmd 3.2  tick 2
+  gate: allow | obs=5890 net=37 inf=557 line=23 disp=1 app=- fb=- total=6508 ms
+cmd 3.3  tick 3
+  gate: allow | obs=5890 net=37 inf=582 line=0 disp=0 app=- fb=- total=6509 ms
+cmd 3.4  tick 4
+  gate: allow | obs=5890 net=37 inf=583 line=29 disp=0 app=- fb=- total=6539 ms
+cmd 3.5  tick 5
+  gate: allow | obs=5890 net=37 inf=613 line=2 disp=0 app=- fb=- total=6541 ms
+cmd 3.6  done "Signed up as Jo Park on the Pro plan."
+  done held: one look over the whole job
+  gate: allow | obs=5890 net=37 inf=614 line=80 disp=0 app=- fb=- total=6620 ms
+turn 4: frame #4 age 6621 ms, 520x400, 17 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "Signed up as Jo Park on the Pro plan."
+  gate: allow | obs=6621 net=31 inf=697 line=102 disp=0 app=- fb=- total=7451 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "Jo Park",
+    "email": "jo@example.com",
+    "plan": "Pro",
+    "terms": "1"
+   },
+   "status": "Thanks, Jo Park! You're signed up for Pro.",
+   "submitted": [
+    {
+     "name": "Jo Park",
+     "email": "jo@example.com",
+     "plan": "Pro"
+    }
+   ],
+   "focus": "email"
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

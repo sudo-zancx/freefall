@@ -1,0 +1,136 @@
+task return-submit: Start a return for my Northwind Traders order: its order number is in their email. Reason: damaged. Submit it.
+result: done PASS (returns [{'order': 'KX-4471-B', 'reason': 'Damaged', 'ref': 'R-1042'}])
+answer: Return R-1042 created for KX-4471-B.
+--- reply 1 (first token 639 ms)
+plan "Find the Northwind order number in the email; fill the return form in Returns with it and the reason damaged; submit it."
+press "Northwind Traders — Your order has shipped"
+expect "Your order has shipped"
+note "Order number not yet read"
+--- reply 2 (first token 903 ms)
+note "Order number: KX-4471-B"
+open "Returns"
+expect "Start a Return"
+--- reply 3 (first token 424 ms)
+type in "Order number" "KX-4471-B"
+press "Reason"
+press "Damaged"
+press "Submit"
+--- reply 4 (first token 795 ms)
+done "Return R-1042 created for KX-4471-B."
+--- reply 5 (first token 518 ms)
+tick 1
+tick 2
+tick 3
+done "Return R-1042 created for KX-4471-B."
+--- reply 6 (first token 551 ms)
+done "Return R-1042 created for KX-4471-B."
+--- steps
+plan "Find the Northwind order number in the email; fill the return form in Returns with it and the reason damaged; submit it." -> ok
+press "Northwind Traders — Your order has shipped" -> ok
+note "Order number not yet read" -> ok
+note "Order number: KX-4471-B" -> ok
+open "Returns" -> ok
+type in "Order number" "KX-4471-B" -> ok
+press "Reason" -> ok
+press "Damaged" -> ok
+press "Submit" -> ok
+done "Return R-1042 created for KX-4471-B." -> ok
+tick 1 -> ok
+tick 2 -> ok
+tick 3 -> ok
+done "Return R-1042 created for KX-4471-B." -> ok
+done "Return R-1042 created for KX-4471-B." -> ok
+--- brain
+turn 1: frame #1 age 527 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "Find the Northwind order number in the email; fill the return form in Returns with it and the reason damaged; submit it."
+  gate: allow | obs=527 net=29 inf=611 line=189 disp=0 app=- fb=- total=1356 ms
+cmd 1.2  press "Northwind Traders — Your order has shipped"
+  gate: allow risk=0.00 (local, 0 ms) | obs=527 net=29 inf=814 line=47 disp=0 app=- fb=- total=1416 ms
+cmd 1.3  expect "Your order has shipped"
+  expect seen after 0 ms: Your order has shipped
+cmd 1.4  note "Order number not yet read"
+  gate: allow | obs=527 net=29 inf=919 line=59 disp=0 app=- fb=- total=1534 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 124 ms, 900x560, 30 KB -> openai-compatible:qwen4-hq
+cmd 2.1  note "Order number: KX-4471-B"
+  gate: allow | obs=124 net=37 inf=866 line=46 disp=0 app=- fb=- total=1074 ms
+cmd 2.2  open "Returns"
+  gate: allow risk=0.00 (local, 0 ms) | obs=124 net=37 inf=913 line=11 disp=0 app=- fb=- total=1086 ms
+cmd 2.3  expect "Start a Return"
+  expect seen after 81 ms: Start a Return
+early step_done p=0.50 (0 ms)
+turn 3: frame #3 age 139 ms, 470x330, 10 KB -> openai-compatible:qwen4-hq
+cmd 3.1  type in "Order number" "KX-4471-B"
+  gate: allow risk=0.00 (local, 0 ms) | obs=139 net=546 inf=397 line=34 disp=0 app=- fb=- total=1116 ms
+cmd 3.2  press "Reason"
+  gate: allow risk=0.00 (local, 0 ms) | obs=139 net=546 inf=444 line=0 disp=0 app=- fb=- total=1129 ms
+cmd 3.3  press "Damaged"
+  gate: allow risk=0.00 (local, 0 ms) | obs=139 net=546 inf=444 line=24 disp=0 app=- fb=- total=1154 ms
+cmd 3.4  press "Submit"
+  gate: allow risk=0.00 (local, 0 ms) | obs=139 net=546 inf=470 line=40 disp=0 app=- fb=- total=1194 ms
+early step_done p=0.50 (0 ms)
+turn 4: frame #5 age 125 ms, 470x330, 13 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "Return R-1042 created for KX-4471-B."
+  done held: 3 step(s) of the plan open
+  gate: allow | obs=125 net=32 inf=764 line=92 disp=153 app=- fb=- total=1166 ms
+turn 5: frame #5 age 1167 ms, 470x330, 13 KB -> openai-compatible:qwen4-hq
+cmd 5.1  tick 1
+  gate: allow | obs=1167 net=34 inf=484 line=15 disp=0 app=- fb=- total=1701 ms
+cmd 5.2  tick 2
+  gate: allow | obs=1167 net=34 inf=501 line=13 disp=0 app=- fb=- total=1716 ms
+cmd 5.3  tick 3
+  gate: allow | obs=1167 net=34 inf=514 line=0 disp=0 app=- fb=- total=1716 ms
+cmd 5.4  done "Return R-1042 created for KX-4471-B."
+  done held: one look over the whole job
+  gate: allow | obs=1167 net=34 inf=515 line=60 disp=0 app=- fb=- total=1777 ms
+turn 6: frame #5 age 1778 ms, 470x330, 13 KB -> openai-compatible:qwen4-hq
+cmd 6.1  done "Return R-1042 created for KX-4471-B."
+  gate: allow | obs=1778 net=31 inf=521 line=58 disp=0 app=- fb=- total=2387 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Returns",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": "Northwind Traders"
+  },
+  "Returns": {
+   "values": {
+    "order": "KX-4471-B",
+    "reason": "Damaged"
+   },
+   "status": "Return R-1042 created for KX-4471-B.",
+   "submitted": [
+    {
+     "order": "KX-4471-B",
+     "reason": "Damaged",
+     "ref": "R-1042"
+    }
+   ],
+   "focus": "order"
+  }
+ }
+}

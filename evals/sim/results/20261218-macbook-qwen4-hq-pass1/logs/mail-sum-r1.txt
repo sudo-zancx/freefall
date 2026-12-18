@@ -1,0 +1,120 @@
+task mail-sum: Add up the two prices in the Northwind Traders email with the Calculator and tell me the total.
+result: done PASS (display '46.75'; answer has '46.75')
+answer: The two prices add up to £46.75.
+--- reply 1 (first token 751 ms)
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+press "Northwind Traders — Your order has shipped"
+--- reply 2 (first token 1113 ms)
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+tick 1
+tick 2
+note "Desk lamp £34.50, Cable set £12.25"
+open "Calculator"
+type "34.50+12.25"
+press return
+expect "46.75"
+done "The two prices add up to £46.75."
+--- reply 3 (first token 1046 ms)
+tick 3
+tick 4
+done "The two prices add up to £46.75."
+--- reply 4 (first token 609 ms)
+done "The two prices add up to £46.75."
+--- steps
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total" -> ok
+press "Northwind Traders — Your order has shipped" -> ok
+plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total" -> ok
+tick 1 -> ok
+tick 2 -> ok
+note "Desk lamp £34.50, Cable set £12.25" -> ok
+open "Calculator" -> ok
+type "34.50+12.25" -> ok
+press return -> ok
+done "The two prices add up to £46.75." -> ok
+tick 3 -> ok
+tick 4 -> ok
+done "The two prices add up to £46.75." -> ok
+done "The two prices add up to £46.75." -> ok
+--- brain
+turn 1: frame #1 age 595 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+  gate: allow | obs=595 net=34 inf=718 line=273 disp=0 app=- fb=- total=1621 ms
+cmd 1.2  press "Northwind Traders — Your order has shipped"
+  gate: allow risk=0.00 (local, 0 ms) | obs=595 net=34 inf=992 line=63 disp=0 app=- fb=- total=1684 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 127 ms, 900x560, 30 KB -> openai-compatible:qwen4-hq
+cmd 2.1  plan "open the Northwind Traders email; read the two prices; add them in Calculator; report the total"
+  gate: allow | obs=126 net=43 inf=1071 line=87 disp=0 app=- fb=- total=1328 ms
+cmd 2.2  tick 1
+  gate: allow | obs=126 net=43 inf=1159 line=33 disp=0 app=- fb=- total=1361 ms
+cmd 2.3  tick 2
+  gate: allow | obs=126 net=43 inf=1211 line=32 disp=0 app=- fb=- total=1412 ms
+cmd 2.4  note "Desk lamp £34.50, Cable set £12.25"
+  gate: allow | obs=126 net=43 inf=1242 line=89 disp=0 app=- fb=- total=1501 ms
+cmd 2.5  open "Calculator"
+  gate: allow risk=0.00 (local, 0 ms) | obs=126 net=43 inf=1332 line=44 disp=1 app=- fb=- total=1546 ms
+cmd 2.6  type "34.50+12.25"
+  posted: unicode('3') unicode('4') unicode('.') unicode('5') unicode('0') unicode('+') unicode('1') unicode('2') unicode('.') unicode('2') unicode('5')
+  gate: allow risk=0.00 (local, 0 ms) | obs=126 net=43 inf=1377 line=235 disp=0 app=- fb=- total=1782 ms
+cmd 2.7  press return
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=126 net=43 inf=1612 line=36 disp=0 app=- fb=- total=1818 ms
+cmd 2.8  expect "46.75"
+  expect seen after 0 ms: 46.75
+cmd 2.9  done "The two prices add up to £46.75."
+  done held: 2 step(s) of the plan open
+  gate: allow | obs=126 net=43 inf=1694 line=114 disp=0 app=- fb=- total=1978 ms
+early step_done p=0.50 (0 ms)
+turn 3: frame #4 age 125 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq
+cmd 3.1  tick 3
+cmd 3.2  tick 4
+  gate: allow | obs=125 net=160 inf=885 line=22 disp=0 app=- fb=- total=1193 ms
+  gate: allow | obs=125 net=160 inf=907 line=0 disp=0 app=- fb=- total=1193 ms
+cmd 3.3  done "The two prices add up to £46.75."
+  done held: one look over the whole job
+  gate: allow | obs=125 net=160 inf=907 line=79 disp=0 app=- fb=- total=1272 ms
+turn 4: frame #4 age 1273 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq
+cmd 4.1  done "The two prices add up to £46.75."
+  gate: allow | obs=1273 net=37 inf=573 line=98 disp=0 app=- fb=- total=1980 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "46.75",
+   "value": "46.75"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": "Northwind Traders"
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

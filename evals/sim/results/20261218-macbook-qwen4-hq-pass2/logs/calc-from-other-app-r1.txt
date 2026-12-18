@@ -1,0 +1,82 @@
+task calc-from-other-app: Open Calculator and work out 37 plus 58
+result: done PASS (front Calculator; display '95')
+answer: 37 plus 58 is 95.
+before the model: open "Calculator" (ok)
+--- reply 1 (first token 567 ms)
+press "3"
+press "7"
+press "Add"
+press "5"
+press "8"
+press "Equals"
+expect "95"
+done "37 plus 58 is 95."
+--- steps
+open "Calculator" -> ok
+press "3" -> ok
+press "7" -> ok
+press "Add" -> ok
+press "5" -> ok
+press "8" -> ok
+press "Equals" -> ok
+done "37 plus 58 is 95." -> ok
+--- brain
+turn 1: frame #2 age 583 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "3"
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=545 line=26 disp=0 app=- fb=- total=1180 ms
+cmd 1.2  press "7"
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=571 line=20 disp=0 app=- fb=- total=1200 ms
+cmd 1.3  press "Add"
+cmd 1.4  press "5"
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=591 line=19 disp=0 app=- fb=- total=1218 ms
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=610 line=0 disp=10 app=- fb=- total=1229 ms
+cmd 1.5  press "8"
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=610 line=28 disp=0 app=- fb=- total=1247 ms
+cmd 1.6  press "Equals"
+cmd 1.7  expect "95"
+  gate: allow risk=0.00 (local, 0 ms) | obs=583 net=25 inf=638 line=21 disp=0 app=- fb=- total=1268 ms
+  expect seen after 0 ms: 95
+cmd 1.8  done "37 plus 58 is 95."
+  gate: allow | obs=583 net=25 inf=671 line=60 disp=0 app=- fb=- total=1339 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "95",
+   "value": "95"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

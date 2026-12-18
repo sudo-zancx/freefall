@@ -1,0 +1,64 @@
+task form-plan: Change the plan on the sign-up form to Team.
+result: done PASS (form ok; nothing submitted)
+answer: The plan is now set to Team.
+--- reply 1 (first token 568 ms)
+press "Plan"
+press "Team"
+--- reply 2 (first token 821 ms)
+done "The plan is now set to Team."
+--- steps
+press "Plan" -> ok
+press "Team" -> ok
+done "The plan is now set to Team." -> ok
+--- brain
+turn 1: frame #1 age 589 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "Plan"
+  gate: allow risk=0.00 (local, 0 ms) | obs=589 net=21 inf=548 line=21 disp=0 app=- fb=- total=1179 ms
+cmd 1.2  press "Team"
+  gate: allow risk=0.00 (local, 0 ms) | obs=589 net=21 inf=569 line=37 disp=0 app=- fb=- total=1217 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 126 ms, 520x400, 13 KB -> openai-compatible:qwen4-hq
+cmd 2.1  done "The plan is now set to Team."
+  gate: allow | obs=126 net=184 inf=638 line=148 disp=92 app=- fb=- total=1188 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Forms",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Team",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

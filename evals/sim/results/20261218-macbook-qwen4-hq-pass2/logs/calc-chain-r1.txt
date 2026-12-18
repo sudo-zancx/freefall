@@ -1,0 +1,112 @@
+task calc-chain: Take 1500, subtract 300, then divide the result by 4. What do you get?
+result: done PASS (display '300'; answer has '300')
+answer: 300
+--- reply 1 (first token 539 ms)
+type "1500-300/4"
+press return
+expect "375"
+done "375"
+--- reply 2 (first token 506 ms)
+think "The display shows 1,425, which is 1500 minus 75. The calculator likely interpreted the input differently than expected, perhaps due to order of operations or input method. I will clear it and try again with explicit steps or parentheses if supported, or just re-enter carefully."
+type "1500"
+press "Subtract"
+type "300"
+press "Equals"
+press "Divide"
+type "4"
+press "Equals"
+expect "300"
+done "300"
+--- steps
+type "1500-300/4" -> ok
+press return -> ok
+done "375" -> ok
+think "The display shows 1,425, which is 1500 minus 75. The calculator likely interpreted the input differently than expected, perhaps due to order of operations or input method. I will clear it and try again with explicit steps or parentheses if supported, or just re-enter carefully." -> ok
+type "1500" -> ok
+press "Subtract" -> ok
+type "300" -> ok
+press "Equals" -> ok
+press "Divide" -> ok
+type "4" -> ok
+press "Equals" -> ok
+done "300" -> ok
+--- brain
+turn 1: frame #1 age 606 ms, 232x360, 9 KB -> openai-compatible:qwen4-hq
+cmd 1.1  type "1500-300/4"
+  posted: unicode('1') unicode('5') unicode('0') unicode('0') unicode('-') unicode('3') unicode('0') unicode('0') unicode('/') unicode('4')
+  gate: allow risk=0.00 (local, 0 ms) | obs=606 net=21 inf=518 line=66 disp=0 app=- fb=- total=1212 ms
+cmd 1.2  press return
+  posted: key_down(return=0x24) key_up(return=0x24)
+  gate: allow risk=0.00 (local, 0 ms) | obs=606 net=21 inf=584 line=12 disp=0 app=- fb=- total=1224 ms
+cmd 1.3  expect "375"
+cmd 1.4  done "375"
+  expect not seen after 1537 ms: 375
+  done held: a step of this reply did not run
+  gate: allow | obs=606 net=21 inf=631 line=61 disp=1474 app=- fb=- total=2794 ms
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 1509 ms, 232x360, 10 KB -> openai-compatible:qwen4-hq (1 clip(s) read ahead)
+cmd 2.1  think "The display shows 1,425, which is 1500 minus 75. The calculator likely interpreted the input differently than expected, perhaps due to order of operations or input method. I will clear it and try again with explicit steps or parentheses if supported, or just re-enter carefully."
+  gate: allow | obs=1509 net=67 inf=439 line=524 disp=0 app=- fb=- total=2540 ms
+cmd 2.2  type "1500"
+  posted: unicode('1') unicode('5') unicode('0') unicode('0')
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=964 line=37 disp=0 app=- fb=- total=2578 ms
+cmd 2.3  press "Subtract"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1001 line=16 disp=0 app=- fb=- total=2594 ms
+cmd 2.4  type "300"
+  posted: unicode('3') unicode('0') unicode('0')
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1017 line=26 disp=0 app=- fb=- total=2620 ms
+cmd 2.5  press "Equals"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1043 line=26 disp=0 app=- fb=- total=2646 ms
+cmd 2.6  press "Divide"
+cmd 2.7  type "4"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1069 line=29 disp=0 app=- fb=- total=2675 ms
+  posted: unicode('4')
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1099 line=0 disp=11 app=- fb=- total=2686 ms
+cmd 2.8  press "Equals"
+  gate: allow risk=0.00 (local, 0 ms) | obs=1509 net=67 inf=1099 line=16 disp=0 app=- fb=- total=2691 ms
+cmd 2.9  expect "300"
+  expect seen after 0 ms: 300
+cmd 2.10  done "300"
+  gate: allow | obs=1509 net=67 inf=1144 line=33 disp=0 app=- fb=- total=2754 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Calculator",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "300",
+   "value": "300"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": null
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}

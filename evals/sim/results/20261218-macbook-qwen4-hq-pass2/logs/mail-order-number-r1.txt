@@ -1,0 +1,63 @@
+task mail-order-number: What's the order number in the email from Northwind Traders?
+result: done PASS (answer has 'KX-4471-B')
+answer: KX-4471-B
+--- reply 1 (first token 666 ms)
+press "Northwind Traders — Your order has shipped"
+expect "Order #"
+--- reply 2 (first token 536 ms)
+done "KX-4471-B"
+--- steps
+press "Northwind Traders — Your order has shipped" -> ok
+done "KX-4471-B" -> ok
+--- brain
+turn 1: frame #1 age 531 ms, 900x560, 19 KB -> openai-compatible:qwen4-hq
+cmd 1.1  press "Northwind Traders — Your order has shipped"
+  gate: allow risk=0.00 (local, 0 ms) | obs=531 net=30 inf=638 line=33 disp=0 app=- fb=- total=1231 ms
+cmd 1.2  expect "Order #"
+  expect not seen after 1541 ms: Order #
+early step_done p=0.50 (0 ms)
+turn 2: frame #2 age 1544 ms, 900x560, 30 KB -> openai-compatible:qwen4-hq (1 clip(s) read ahead)
+cmd 2.1  done "KX-4471-B"
+  gate: allow | obs=1544 net=40 inf=497 line=53 disp=0 app=- fb=- total=2133 ms
+step_done p=0.50 (local, 0 ms)
+--- final sim state
+{
+ "front": "Mail",
+ "hidden": [],
+ "clipboard": "",
+ "apps": {
+  "Calculator": {
+   "display": "0",
+   "value": "0"
+  },
+  "People": {
+   "search": "",
+   "selected": null,
+   "offset": 0,
+   "focus": null
+  },
+  "Forms": {
+   "values": {
+    "name": "",
+    "email": "",
+    "plan": "Free",
+    "terms": ""
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  },
+  "Mail": {
+   "selected": "Northwind Traders"
+  },
+  "Returns": {
+   "values": {
+    "order": "",
+    "reason": "Choose\u2026"
+   },
+   "status": "",
+   "submitted": [],
+   "focus": null
+  }
+ }
+}
