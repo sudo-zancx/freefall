@@ -31,7 +31,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
-from ..providers.base import Message, Provider
+from ..providers.base import Message, Provider, ProviderError
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.guard import shuts
 from ..safety.killswitch import KillSwitch
@@ -103,6 +103,7 @@ class BrainConfig:
     settle_quiet_s: float = 0.0  # after the screen reacts, wait until it has been still this long (bounded)
     settle_most_s: float = 1.0  # and no longer than this: some pages never stop moving
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
+    first_token_s: float = 60.0  # a turn whose model has not begun answering by then stops, and says why
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
     # How the planner writes X Y: "auto" (the provider's convention), "pixels"
@@ -1123,6 +1124,47 @@ class Brain:
             if chain:
                 self.feedback.append("AX at inspect center: " + " < ".join(e.label() for e in chain[:3]))
 
+    async def _in_time(self, stream):
+        """The reply, with the wait for its first word shown and bounded. A server that hangs,
+        or a queue that never moves, otherwise looks exactly like a model that is thinking."""
+        it = stream.__aiter__()
+        started, limit = time.monotonic(), self.cfg.first_token_s
+
+        def what() -> str:
+            pt = getattr(self.provider, "timing", None)
+            return "the model is reading" if getattr(pt, "headers_at", None) else "waiting for the model"
+
+        async def count() -> None:
+            told = 0
+            while True:
+                await asyncio.sleep(1.0)
+                waited = time.monotonic() - started
+                if self.overlay and self.order is not False and waited >= 3:
+                    self.overlay.label("Thinking", f"{what()}, {waited:.0f} s")
+                if waited >= 10 * (told + 1) and told < 3:
+                    told += 1
+                    self.print(f"{what()}: {waited:.0f} s and no answer yet ({getattr(self.provider, 'base_url', '') or self.provider.name})")
+
+        # The first word is awaited in this task, as before: only the counting runs beside it.
+        counter = asyncio.ensure_future(count())
+        try:
+            try:
+                async with asyncio.timeout(limit or None):
+                    chunk = await it.__anext__()
+            except TimeoutError:
+                raise ProviderError(f"the model did not begin to answer in {limit:.0f} s ({what()})") from None
+            except StopAsyncIteration:
+                return
+            finally:
+                counter.cancel()
+            yield chunk
+            async for chunk in it:
+                yield chunk
+        finally:
+            aclose = getattr(it, "aclose", None)
+            if aclose:
+                await aclose()  # ends the request on the server too, when the reply is cut short
+
     # -------------------------------------------------------------- app watch
     async def _watch_app_response(self, timing: ActionTiming) -> None:
         if timing.dispatched_t is None:
@@ -1680,6 +1722,7 @@ class Brain:
                 if p.verb == "done":
                     done_queued = True
 
+        stream = self._in_time(stream)
         try:
             async for chunk in stream:
                 now = self.clock.now()

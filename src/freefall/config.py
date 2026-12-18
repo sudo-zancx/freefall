@@ -148,6 +148,9 @@ class Config:
     # Read the screen into the server's cache between turns (video input). Off for a server that
     # answers one request at a time: the user's next words would wait behind a look nobody asked for.
     read_ahead: bool = True
+    # How long a turn waits for the model's first word. The panel counts the wait; past it the task
+    # stops and says so, rather than sitting on "Thinking" while a server hangs or a queue never moves.
+    first_token_s: float = 60.0
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
