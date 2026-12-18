@@ -128,6 +128,7 @@ def test_a_done_the_window_contradicts_is_held_however_often_it_is_written(live)
     # Held each time, past the two holds after which the same answer used to stand; then it ends saying so.
     assert result.turns == loop.CLAIM_HOLDS + 1, result
     assert result.summary.startswith("todo.txt is saved. (Not confirmed:") and "not saved" in result.summary
+    assert result.status == "unverified", result  # not shown as finished: the app says otherwise
 
 
 def test_a_done_the_window_bears_out_stands(live):

@@ -429,6 +429,7 @@ class Brain:
         self._amounts_asked = 0
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
         self._claim_holds = 0  # answers held because the window says otherwise about a file
+        self._unconfirmed = ""  # why the last answer stands unconfirmed
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
         self._outdated = self._outdated_raw = ""  # the step of this reply that was aimed at a picture no longer true
@@ -675,7 +676,7 @@ class Brain:
         self._challenged = False  # asked once whether it is sure, when it sees that differently
         self.wants_to_act = False
         self._kept_say = ""
-        self._blind_dones, self._reviewed, self._claim_holds = 0, False, 0
+        self._blind_dones, self._reviewed, self._claim_holds, self._unconfirmed = 0, False, 0, ""
         self._amounts, self._wrote, self._amounts_asked = set(), "", 0
         self.plan, self._afresh, self._ruts, self._written = [], False, 0, {}
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
@@ -924,6 +925,7 @@ class Brain:
             if self._claim_holds > CLAIM_HOLDS:
                 self.print(f"  done stands, not confirmed: {against}")
                 self._done_summary = f"{cmd.args['text'].rstrip()} (Not confirmed: {against})"
+                self._unconfirmed = against  # the run ends, but not as done: the app says otherwise
                 self._answers.append(cmd.args["text"])
             else:
                 self.print(f"  done held: {against}")
@@ -2494,6 +2496,11 @@ class Brain:
                 # answers with a new request.
                 result.status, result.summary = "asked", self.said[-1]
                 self._log("asked", turn=turn, said=self.said[-1])
+                break
+            if self._done_summary is not None and getattr(self, "_unconfirmed", ""):
+                result.status, result.summary = "unverified", self._done_summary
+                result.error = f"claimed done, but the app says otherwise: {self._unconfirmed}"
+                self._log("unconfirmed", turn=turn, why=self._unconfirmed)
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
