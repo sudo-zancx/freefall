@@ -30,7 +30,7 @@ struct Island: View {
     private var leftWidth: CGFloat {
         switch phase {
         case .idle: return 0
-        case .active: return 44
+        case .active: return 128
         case .compose: return 260
         case .review: return 160
         }
@@ -54,6 +54,17 @@ struct Island: View {
         }
         if model.inCall { b.append(("End", "End the call", { model.endCall() })) }
         return b
+    }
+
+    /// Who has the turn, in one word: you are talking, he is on it, or he waits for you.
+    private var turnWord: String {
+        switch model.state {
+        case .listening: return "Listening"
+        case .thinking, .working: return "Working"
+        case .waiting, .paused: return "Your turn"
+        case .error: return "Didn't work"
+        default: return model.inCall ? "Your turn" : ""
+        }
     }
 
     /// The step being done, or nothing: no "Thinking", no "busy". The motion says that.
@@ -102,6 +113,8 @@ struct Island: View {
         default:
             HStack(spacing: 9) {
                 IslandMotion(model: model, time: time).frame(width: 22)
+                Text(turnWord).font(.system(size: 12, weight: .medium)).foregroundStyle(model.state == .error ? Theme.Island.error : Theme.Island.text)
+                    .lineLimit(1)
             }
             .padding(.leading, 12)
             .accessibilityLabel(label.isEmpty ? model.state.word : label)
@@ -208,18 +221,23 @@ struct ReplyPill: View {
     let bubble: BuddyModel.Bubble
     let time: Double
     var body: some View {
-        let shown = String(bubble.text.prefix(bubble.visible(at: time)))
-        Text(shown.isEmpty ? " " : shown)
-            .font(.system(size: 14))
+        let words = bubble.text.split(separator: " ", omittingEmptySubsequences: true)
+        let n = Motion_.reduce ? words.count : min(words.count, max(1, Int((time - bubble.start) * 9) + 1))  // about 9 words a second
+        let shown = words.prefix(n).joined(separator: " ")
+        Text(shown)
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Color.white)
-            .lineLimit(8)
+            .lineLimit(4)
+            .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 380, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black))
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+            .background(Capsule(style: .continuous).fill(Color.black))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
             .fixedSize()
-            .animation(Theme.Island.spring, value: shown.count / 24)
+            .animation(Theme.Island.spring, value: n)
             .accessibilityLabel(bubble.text)
     }
 }

@@ -28,7 +28,7 @@ public final class BuddyModel: ObservableObject {
         }
         public func expired(at time: Double) -> Bool {
             guard style == .say else { return false }
-            let typed = min(3.0, 0.03 * Double(text.count))
+            let typed = Double(text.split(separator: " ").count) / 9
             let words = Double(text.split(separator: " ").count)
             return time > start + typed + 3 + Self.secondsPerWord * words + Theme.Duration.slow
         }
@@ -36,7 +36,7 @@ public final class BuddyModel: ObservableObject {
         static let secondsPerWord = 0.3
         public func opacity(at time: Double) -> Double {
             guard style == .say else { return 1 }
-            let typed = min(3.0, 0.03 * Double(text.count))
+            let typed = Double(text.split(separator: " ").count) / 9
             let words = Double(text.split(separator: " ").count)
             let fadeStart = start + typed + 3 + Self.secondsPerWord * words
             return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
