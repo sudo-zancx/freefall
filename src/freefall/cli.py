@@ -469,6 +469,29 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
+async def _in_front(target: str, wait_s: float = 4.0) -> bool:
+    """Whether an app opened by name is the one in front, waiting while it starts
+    (a slow app was reported open before it ran). A folder or file counts as soon
+    as something opened it."""
+    if "/" in target or target.startswith("~"):
+        return True
+    try:
+        from AppKit import NSWorkspace
+    except Exception:
+        return True
+    want = target.casefold().removesuffix(".app")
+    loop = asyncio.get_running_loop()
+    end = loop.time() + wait_s
+    while True:
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        name = (app.localizedName() or "").casefold() if app is not None else ""
+        if name == want or want in name:
+            return True
+        if loop.time() >= end:
+            return False
+        await asyncio.sleep(0.1)
+
+
 async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
@@ -658,6 +681,10 @@ async def _run_async(args, cfg: Config) -> int:
                 told.append(f"{line} ({error or 'ok'})")
                 if error:
                     break
+            if quick and not error and not await _in_front(quick[0].split(chr(34))[1]):
+                # Asked for, but not in front yet: say nothing about it; the model looks and goes on.
+                out(f"{quick[0]}: not in front after a few seconds; the model takes over")
+                quick = None
             if quick and not error:
                 result = RunResult(status="done", summary=f"{quick[-1].split(chr(34))[1].removeprefix('~/')} is open")
                 out(f"result: done without the model: {result.summary}")
