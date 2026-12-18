@@ -82,6 +82,7 @@ enum UISnapshots {
             Scene(name: "done") { m, _, t in
                 m.set(state: .done)
                 m.say("Found Jev Okafor in the Directory. His profile is open in the window behind, with his phone number and desk location.")
+                m.sayPointer = CGPoint(x: 1100, y: 500)  // pointer on the right: the pill goes bottom left
                 settle(m, m.bubble!.start + 2.4)
             },
             Scene(name: "compose") { m, _, t in

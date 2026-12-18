@@ -204,7 +204,7 @@ class Companion:
             await self._do(typed)
             return
         task = self.doing if self.working and not self.early else ""
-        busy = asyncio.get_running_loop().call_later(1.0, self.label, "Thinking", "the model is busy, your words are kept")
+        busy = asyncio.get_running_loop().call_later(1.0, self.label, "Thinking")
         try:
             m = await talk.judge(0.0, task, typed)
             if m.kind == WAIT and not m.lost:

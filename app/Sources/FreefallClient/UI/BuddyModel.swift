@@ -23,12 +23,12 @@ public final class BuddyModel: ObservableObject {
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
-            let per = min(0.022, 0.9 / Double(max(1, text.count)))
+            let per = min(0.03, 3.0 / Double(max(1, text.count)))  // as if spoken, at most 3 s
             return min(text.count, max(0, Int((time - start) / per)))
         }
         public func expired(at time: Double) -> Bool {
             guard style == .say else { return false }
-            let typed = min(0.9, 0.022 * Double(text.count))
+            let typed = min(3.0, 0.03 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
             return time > start + typed + 3 + Self.secondsPerWord * words + Theme.Duration.slow
         }
@@ -36,7 +36,7 @@ public final class BuddyModel: ObservableObject {
         static let secondsPerWord = 0.3
         public func opacity(at time: Double) -> Double {
             guard style == .say else { return 1 }
-            let typed = min(0.9, 0.022 * Double(text.count))
+            let typed = min(3.0, 0.03 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
             let fadeStart = start + typed + 3 + Self.secondsPerWord * words
             return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
@@ -248,7 +248,16 @@ public final class BuddyModel: ObservableObject {
 
     public func showError(_ text: String) { set(state: .error, text: String(text.prefix(60))) }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
+    public func say(_ text: String) { sayPointer = Displays.pointer; bubble = Bubble(text: text, style: .say, start: Self.now) }
+    /// Where the pointer was when the answer came: the reply pill goes to the other bottom corner.
+    public var sayPointer: CGPoint = .zero
+    /// End: the call ends, whatever it set going stops, and the island folds away.
+    public func endCall() {
+        let running = [.thinking, .working, .paused].contains(state)
+        call(false)
+        if running { onStop?() }
+        set(state: .idle)
+    }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {

@@ -86,6 +86,14 @@ struct OverlayRootView: View {
                 }
                 island
             }
+            if let b = model.bubble, b.style == .say, CGRect(origin: .zero, size: size).contains(local(model.sayPointer)) {
+                let leftSide = local(model.sayPointer).x > size.width / 2
+                ReplyPill(bubble: b, time: pose.time)
+                    .frame(width: size.width - 48, height: size.height - 40, alignment: leftSide ? .bottomLeading : .bottomTrailing)
+                    .offset(x: 24, y: 0)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)

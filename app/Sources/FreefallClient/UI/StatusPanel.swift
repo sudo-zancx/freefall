@@ -13,187 +13,135 @@ struct Island: View {
     var notch: CGSize?
     @FocusState private var typing: Bool
 
-    enum Phase: Equatable { case idle, listening, compose, review, status }
+    enum Phase: Equatable { case idle, active, compose, review }
 
+    /// Everything stays on the top row, beside the notch: the left side says what is
+    /// happening, the right side holds the buttons. Answers go to the reply pill.
     private var phase: Phase {
         if model.composing { return .compose }
         if model.confirm != nil { return .review }
-        if say != nil { return .status }
-        if model.state == .listening || (model.inCall && [.idle, .done].contains(model.state)) { return .listening }
-        if model.state != .idle { return .status }
+        if model.inCall || ![.idle, .done].contains(model.state) { return .active }
         return .idle
     }
 
-    /// An answer to show (not what the user said).
-    private var say: BuddyModel.Bubble? { model.bubble?.style == .say ? model.bubble : nil }
-
-    /// Rows above this line are beside the camera: nothing is drawn there.
-    private var band: CGFloat { notch?.height ?? 0 }
     private var base: CGSize { notch ?? Theme.Island.plainNotch }
-    private var wing: CGFloat { model.inCall ? 58 : Theme.Island.wing }
-
-    private var width: CGFloat {
+    /// The notch's own width stays empty: the camera is there.
+    private var gap: CGFloat { notch?.width ?? 0 }
+    private var leftWidth: CGFloat {
         switch phase {
-        case .idle: return notch?.width ?? Theme.Island.idlePill.width
-        case .listening: return notch.map { $0.width + 2 * wing } ?? base.width + (model.inCall ? 30 : 0)
-        case .compose: return Theme.Island.composeWidth
-        case .review, .status: return Theme.Island.wideWidth
+        case .idle: return 0
+        case .active: return label.isEmpty ? 44 : 230
+        case .compose: return 300
+        case .review: return 260
         }
     }
-
-    private var radius: CGFloat {
+    private var rightWidth: CGFloat {
         switch phase {
-        case .idle: return notch == nil ? Theme.Island.idlePill.height / 2 : min(10, base.height / 3)
-        case .listening: return min(14, base.height / 2)
-        default: return Theme.Island.radius
+        case .idle: return 0
+        case .active: return buttons.isEmpty ? 44 : CGFloat(buttons.count) * 52 + 12
+        case .compose: return 44
+        case .review: return 150
         }
     }
+    private var width: CGFloat { phase == .idle ? (notch?.width ?? Theme.Island.idlePill.width) : gap + leftWidth + rightWidth }
 
-    private var ear: CGFloat { phase == .idle ? 0 : Theme.Island.ear }
+    private var buttons: [(String, String, () -> Void)] {
+        var b: [(String, String, () -> Void)] = []
+        if [.listening, .thinking, .working, .paused].contains(model.state) && !(model.inCall && model.state == .listening) {
+            b.append(("Stop", "Stop the task", { model.onStop?() }))
+        }
+        if model.inCall { b.append(("End", "End the call", { model.endCall() })) }
+        return b
+    }
 
-    /// What the size depends on (text changes within a phase do not animate).
-    private var sizeKey: String {
-        "\(phase)-\(model.inCall)-\(detail.isEmpty)-\(say?.start ?? 0)"
+    /// The step being done, or nothing: no "Thinking", no "busy". The motion says that.
+    private var label: String {
+        switch model.state {
+        case .working, .waiting, .paused: return model.labelText
+        case .error: return model.labelText
+        default: return ""
+        }
     }
 
     var body: some View {
         content
-            .frame(width: width, alignment: .top)
-            .frame(minHeight: phase == .idle ? (notch?.height ?? Theme.Island.idlePill.height) : nil, alignment: .top)
-            .fixedSize(horizontal: false, vertical: true)
-            .background(IslandShape(radius: radius, ear: ear).fill(Color.black))
-            .clipShape(IslandShape(radius: radius, ear: ear))
+            .frame(width: width, height: phase == .idle ? (notch?.height ?? Theme.Island.idlePill.height) : base.height)
+            .background(IslandShape(radius: phase == .idle ? min(10, base.height / 3) : min(14, base.height / 2), ear: phase == .idle ? 0 : Theme.Island.ear).fill(Color.black))
+            .clipShape(IslandShape(radius: min(14, base.height / 2), ear: phase == .idle ? 0 : Theme.Island.ear))
             .contentShape(Rectangle())
             .environment(\.colorScheme, .dark)
-            .animation(Theme.Island.spring, value: sizeKey)
+            .animation(Theme.Island.spring, value: "\(phase)-\(leftWidth)-\(rightWidth)")
             .onHover { if model.confirm != nil { model.hoverConfirm($0) } }
             .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var content: some View {
+        if phase == .idle {
+            Color.clear
+        } else {
+            HStack(spacing: 0) {
+                left.frame(width: leftWidth, alignment: .leading).clipped()
+                Color.clear.frame(width: gap)
+                right.frame(width: rightWidth, alignment: .trailing).clipped()
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var left: some View {
         switch phase {
-        case .idle:
-            Color.clear.frame(height: notch?.height ?? Theme.Island.idlePill.height)
-        case .listening:
-            listening.transition(.opacity)
-        case .compose:
-            composer.transition(.opacity)
+        case .compose: composer.padding(.leading, 16)
         case .review:
-            if let c = model.confirm { review(c).transition(.opacity) }
-        case .status:
-            status.transition(.opacity)
-        }
-    }
-
-    // MARK: - Listening
-
-    private var listening: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.Island.text)
-                if model.inCall { LevelBars(level: model.micLevel) }
+            if let c = model.confirm {
+                Text(c.summary).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.Island.text)
+                    .lineLimit(1).truncationMode(.tail).padding(.leading, 16)
+                    .accessibilityLabel("Allow: \(c.summary)")
             }
-            .frame(width: notch == nil ? nil : wing)
-            .padding(.leading, notch == nil ? 14 : 0)
-            Spacer(minLength: 0)
-            Group {
-                if model.inCall {
-                    PlainButton(title: "End", label: "End the call") { model.call(false) }
-                } else {
-                    LevelBars(level: model.micLevel)
+        default:
+            HStack(spacing: 9) {
+                IslandMotion(model: model, time: time).frame(width: 22)
+                if !label.isEmpty {
+                    Text(label).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(model.state == .error ? Theme.Island.error : Theme.Island.text)
+                        .lineLimit(1).truncationMode(.tail)
                 }
             }
-            .frame(width: notch == nil ? nil : wing)
-            .padding(.trailing, notch == nil ? 14 : 0)
+            .padding(.leading, 14)
         }
-        .frame(height: base.height)
-        .accessibilityLabel(model.inCall ? "On a call, listening" : "Listening")
     }
 
-    // MARK: - Status, answer, error
-
-    private var title: String {
-        if let say { return say.text }
-        if model.inCall && model.state == .idle { return "Listening" }
-        return model.labelText.isEmpty ? model.state.word : model.labelText
-    }
-
-    private var detail: String {
-        if say != nil { return "" }
-        if !model.detail.isEmpty { return model.detail }
-        if model.state == .thinking, let b = model.bubble, b.style == .transcript { return b.text }
-        return ""
-    }
-
-    private var stoppable: Bool { [.listening, .thinking, .working, .paused].contains(model.state) }
-
-    private var status: some View {
-        HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(model.state == .error && say == nil ? Theme.Island.error : Theme.Island.text)
-                    .lineLimit(say == nil ? 1 : 3)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 12))
+    @ViewBuilder private var right: some View {
+        switch phase {
+        case .review:
+            if let c = model.confirm {
+                HStack(spacing: 12) {
+                    Text("\(Int(c.remaining(at: time).rounded(.up)))").font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Theme.Island.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    PlainButton(title: "Cancel", label: "Cancel this step") { model.answerConfirm(false) }.keyboardShortcut(.cancelAction)
+                    PlainButton(title: "Allow", label: "Allow this step", strong: true) { model.answerConfirm(true) }.keyboardShortcut(.defaultAction)
+                }
+                .padding(.trailing, 14)
+            }
+        case .compose:
+            Color.clear
+        default:
+            HStack(spacing: 14) {
+                if buttons.isEmpty {
+                    LevelBars(level: model.inCall ? model.micLevel : 0)
+                } else {
+                    ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
+                        PlainButton(title: b.0, label: b.1, action: b.2)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.inCall { PlainButton(title: "End call", label: "End the call") { model.call(false) } }
-            if stoppable { PlainButton(title: "Stop", label: "Stop the task") { model.onStop?() } }
+            .padding(.trailing, 14)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, band + 9)
-        .padding(.bottom, 12)
-        .accessibilityElement(children: .contain)
     }
-
-    // MARK: - Review
-
-    private func review(_ c: BuddyModel.Confirm) -> some View {
-        let left = Int(c.remaining(at: time).rounded(.up))
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(c.summary)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.Island.text)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 18) {
-                Text("\(left) s")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(Theme.Island.secondary)
-                    .accessibilityLabel("\(left) seconds left")
-                Spacer(minLength: 0)
-                PlainButton(title: "Cancel", label: "Cancel this step") { model.answerConfirm(false) }
-                    .keyboardShortcut(.cancelAction)
-                PlainButton(title: "Allow", label: "Allow this step", strong: true) { model.answerConfirm(true) }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, band + 10)
-        .padding(.bottom, 12)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Allow: \(c.summary)")
-    }
-
-    // MARK: - Typing a task
 
     private var composer: some View {
         ZStack(alignment: .leading) {
             if model.draft.isEmpty {
-                Text("Ask anything")
-                    .foregroundStyle(Theme.Island.secondary)
-                    .allowsHitTesting(false)
+                Text("Ask anything").foregroundStyle(Theme.Island.secondary).allowsHitTesting(false)
             }
             TextField("", text: $model.draft)
                 .textFieldStyle(.plain)
@@ -202,20 +150,79 @@ struct Island: View {
                 .onSubmit { model.submit() }
                 .onExitCommand { model.compose(false) }
                 .accessibilityLabel("Task")
-            // Command-D still starts a call; nothing is drawn for it.
             Button("") { model.call(true) }
                 .keyboardShortcut("d", modifiers: .command)
-                .buttonStyle(.plain)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
+                .buttonStyle(.plain).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
-        .font(.system(size: 14))
-        .padding(.horizontal, 18)
-        .frame(height: 40)
-        .padding(.top, band)
+        .font(.system(size: 13))
         .onAppear { typing = true }
         .onDisappear { typing = false }
+    }
+}
+
+/// What the left side of the island shows instead of words: the user's voice as
+/// bars that follow it, or, while the model works, three dots that travel.
+struct IslandMotion: View {
+    @ObservedObject var model: BuddyModel
+    let time: Double
+    var body: some View {
+        let hearing = model.state == .listening || (model.inCall && model.state == .idle)
+        if hearing {
+            Wave(level: model.micLevel, time: time)
+        } else if model.state == .error {
+            Circle().fill(Theme.Island.error).frame(width: 6, height: 6)
+        } else {
+            HStack(spacing: 3) {
+                ForEach(0..<3) { i in
+                    let phase = (time * 2.2 - Double(i) * 0.22).truncatingRemainder(dividingBy: 1)
+                    let k = Motion_.reduce ? 0.6 : 0.35 + 0.65 * max(0, sin(phase * .pi))
+                    Circle().fill(Theme.Island.text.opacity(k)).frame(width: 4, height: 4)
+                        .offset(y: Motion_.reduce ? 0 : -2 * max(0, sin(phase * .pi)))
+                }
+            }
+            .accessibilityLabel(model.state == .working ? "Working" : "Thinking")
+        }
+    }
+}
+typealias Motion_ = Theme.Motion
+
+/// Five bars that rise with the voice and idle in a slow ripple.
+struct Wave: View {
+    let level: Double
+    let time: Double
+    var body: some View {
+        let k = min(1, max(0, level * 1.6))
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<5) { i in
+                let idle = Motion_.reduce ? 0 : 0.18 * (1 + sin(time * 3 + Double(i) * 0.9))
+                RoundedRectangle(cornerRadius: 1).fill(Theme.Island.text)
+                    .frame(width: 2.5, height: 3 + 12 * max(idle, k * [0.5, 0.85, 1, 0.75, 0.45][i]))
+            }
+        }
+        .frame(height: 16)
+        .accessibilityLabel("Listening")
+    }
+}
+
+/// An answer, in a plain black pill near a bottom corner, typed out as if spoken.
+/// It grows with the text and goes once read.
+struct ReplyPill: View {
+    let bubble: BuddyModel.Bubble
+    let time: Double
+    var body: some View {
+        let shown = String(bubble.text.prefix(bubble.visible(at: time)))
+        Text(shown.isEmpty ? " " : shown)
+            .font(.system(size: 14))
+            .foregroundStyle(Color.white)
+            .lineLimit(8)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 380, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black))
+            .fixedSize()
+            .animation(Theme.Island.spring, value: shown.count / 24)
+            .accessibilityLabel(bubble.text)
     }
 }
 
