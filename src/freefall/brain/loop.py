@@ -1147,6 +1147,11 @@ class Brain:
         if res.error:
             timing.extra["error"] = res.error
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+            if cmd.verb == "press" and str(res.error).startswith("no menu item") and hasattr(self.elements, "commands"):
+                # The command may live under another menu than the one the model named.
+                if hint := self._menu_hint(f'"{cmd.as_written.split(chr(34))[1] if chr(34) in cmd.as_written else ""}"'):
+                    self.print(f"  menu hint: {hint}")
+                    self.feedback.append(hint)
             if cmd.verb not in MARK_VERBS | {"mark", "sticky", "clear", "glide"}:  # a drawing or a look holds nothing up
                 self._batch_failed = self.cfg.text_turns
         self._finish_timing(timing)
