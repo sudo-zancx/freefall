@@ -104,3 +104,11 @@ def test_older_qwen_still_answers_in_pixels():
     from freefall.commands import NORM1000, PIXELS, model_space
 
     assert [model_space(m) for m in ("qwen2.5vl", "Qwen2-VL-7B", "qwen3-vl-8b", "qwen4-fast")] == [PIXELS, PIXELS, NORM1000, NORM1000]
+
+
+def test_read_ahead_can_be_switched_off_for_a_one_request_server(tmp_path):
+    from freefall.config import Config, load_config
+
+    p = tmp_path / "c.toml"
+    p.write_text("read_ahead = false\n")
+    assert load_config(p).read_ahead is False and Config().read_ahead is True

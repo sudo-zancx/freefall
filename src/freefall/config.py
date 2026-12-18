@@ -145,6 +145,9 @@ class Config:
     # worked on), e.g. {x_router_passthrough = true} so a router in between schedules the request
     # but leaves the prompt, the thinking setting and the reply as Freefall wrote them.
     turn_body: dict = field(default_factory=dict)
+    # Read the screen into the server's cache between turns (video input). Off for a server that
+    # answers one request at a time: the user's next words would wait behind a look nobody asked for.
+    read_ahead: bool = True
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
