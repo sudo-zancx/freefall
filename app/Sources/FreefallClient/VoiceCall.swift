@@ -116,7 +116,9 @@ public final class VoiceCall {
         self.locale = locale; self.format = format
         let first = SpeechAnalyzer(modules: [ears], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         try await first.prepareToAnalyze(in: format)  // the model is in memory before the first word
-        if Self.knobs["FREEFALL_PARAKEET"] != "0" { await Parakeet.shared.load() }
+        // Parakeet loads beside the call: the first load compiles a 0.5 GB model for the
+        // Neural Engine, and the microphone must not wait for that. Until it is in, Apple's words stand.
+        if Self.knobs["FREEFALL_PARAKEET"] != "0" { Task.detached(priority: .utility) { await Parakeet.shared.load() } }
         await first.cancelAndFinishNow()
         guard live else { return }
         if let file { try await play(file, as: format) } else { try listen(as: format) }
@@ -205,7 +207,7 @@ public final class VoiceCall {
             guard apple.contains(where: { $0.isLetter || $0.isNumber }) else { return }  // a noise: Apple heard no words
             var text = apple
             // Parakeet hears it again, with the whole thought at once; Apple's words stand if it cannot.
-            if VoiceCall.knobs["FREEFALL_PARAKEET"] != "0", let better = await Parakeet.shared.hear(Parakeet.samples(VoiceCall.voiced(said))) {
+            if VoiceCall.knobs["FREEFALL_PARAKEET"] != "0", let better = await Parakeet.hearWithin(2.0, Parakeet.samples(VoiceCall.voiced(said))) {
                 let guesses = apple.split(separator: "\u{1F}").map(String.init)
                 text = VoiceCall.withOthers(VoiceCall.tidy(better), guesses)
             }

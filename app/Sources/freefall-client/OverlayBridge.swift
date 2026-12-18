@@ -54,6 +54,10 @@ enum OverlayBridge {
         app.setActivationPolicy(.accessory)
         let overlay = OverlayController()
         overlay.show()
+        // Load the better speech model now, in the background, so the first call has it.
+        if #available(macOS 26.0, *), ProcessInfo.processInfo.environment["FREEFALL_PARAKEET"] != "0" {
+            Task.detached(priority: .utility) { await Parakeet.shared.load() }
+        }
         // Review screenshots, or filming a demo: the island shows in screen recordings, and so in
         // what the model sees too. Off otherwise, so the model never reads its own island.
         if args.flags.contains("sheet") || args.flags.contains("recordable") { overlay.setVisibleToCapture(true) }

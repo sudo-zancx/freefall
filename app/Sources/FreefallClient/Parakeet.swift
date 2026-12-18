@@ -41,6 +41,17 @@ public actor Parakeet {
         }
     }
 
+    /// `hear`, but never longer than `seconds`: a slow re-read must not hold up what was said.
+    nonisolated public static func hearWithin(_ seconds: Double, _ samples: [Float]) async -> String? {
+        await withTaskGroup(of: String?.self) { g in
+            g.addTask { await Parakeet.shared.hear(samples) }
+            g.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first
+        }
+    }
+
     /// 16 kHz mono samples in, words out; nil when there is no model or it failed.
     public func hear(_ samples: [Float]) async -> String? {
         guard let asr, samples.count > 1600 else { return nil }
