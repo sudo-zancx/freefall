@@ -104,6 +104,10 @@ def bare_path(path: str) -> str:
     return p.removeprefix("/private") if re.match(r"/private/(tmp|var|etc)(/|$)", p) else p
 
 
+REPLACED = re.compile(r"\b(?:replace|change|swap|turn)\s+(?:every|all|each)?\s*(?:the\s+)?(?:words?\s+)?[\"'\u201c]?(\w+)[\"'\u201d]?\s+(?:with|to|into|by|for)\s+[\"'\u201c]?(\w+)", re.I)
+REPLACED_NOW = re.compile(r"\b(?:every|all|each)\s+[\"'\u201c]?(\w+?)s?[\"'\u201d]?\s+(?:is|are)\s+now\s+[\"'\u201c]?(\w+)", re.I)
+
+
 def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
     """What the window in front, as the app's accessibility tells it, says against a claim to be
     done with files: a document still unsaved or saved as another file, a renamed or moved file
@@ -129,6 +133,16 @@ def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
                 return f"{quote(here)} in front is the one in {quote(os.path.dirname(path))}, not the one in {quote(os.path.dirname(whole))} that was asked for."
         elif edited is not None and not any(n.casefold() in title.casefold() for n in named):
             return f"the document in front, {quote(title)}, is not saved as {' or '.join(quote(n) for n in named)}."
+    if focus != "Finder" and (m := REPLACED.search(task) or REPLACED_NOW.search(claim)):
+        # "replace every cat with dog": the document's own text says whether that happened.
+        texts = [str(el.get("value") or "") for el in table.elements.values() if el.get("role") in ("AXTextArea", "AXTextField", "AXWebArea") and len(str(el.get("value") or "")) > 40]
+        if texts:
+            body = max(texts, key=len)
+            old, new = m.group(1), m.group(2)
+            left = len(re.findall(rf"\b{re.escape(old)}\b", body, re.I))
+            if left and not re.search(rf"\b{re.escape(old)}\b", new, re.I):
+                return (f"the document in front still has {quote(old)} in it {left} time(s), so not every {quote(old)} became {quote(new)}. "
+                        "Use the app's own Find and Replace (in TextEdit: cmd+option+f opens it with a Replace field; fill both fields, then press \"All\"), then save.")
     if focus != "Finder":
         return ""
     listed = {str(el.get("title") or el.get("value") or "").strip().casefold() for el in table.elements.values() if el.get("role") in LISTS}

@@ -189,3 +189,18 @@ def test_a_cli_run_has_terminal_windows_of_its_own():
     executor = SimpleNamespace(shells=None)
     guard = live_guard(SimpleNamespace(ask=None), executor, lambda m: None, "make a folder")
     assert guard.shells is not None and executor.shells is guard.shells  # else open "new terminal" fails and the user's terminal is all there is
+
+
+def test_a_replace_that_left_the_old_word_is_not_done():
+    from types import SimpleNamespace as N
+
+    from freefall.brain.loop import claim_problem
+
+    text = "The cat sat on the mat. Another cat came by, and the cat left. " * 2
+    table = N(title="story.txt", document="/tmp/x/story.txt", edited=False,
+              elements={1: {"role": "AXTextArea", "value": text}})
+    why = claim_problem("every cat is now dog and the file is saved", "Open /tmp/x/story.txt in TextEdit, replace every cat with dog, and save it.", table, "TextEdit")
+    assert "still has" in why and '"cat"' in why
+    done = N(title="story.txt", document="/tmp/x/story.txt", edited=False,
+             elements={1: {"role": "AXTextArea", "value": text.replace("cat", "dog")}})
+    assert claim_problem("every cat is now dog and the file is saved", "Open /tmp/x/story.txt in TextEdit, replace every cat with dog, and save it.", done, "TextEdit") == ""
