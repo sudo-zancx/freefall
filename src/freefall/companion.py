@@ -197,6 +197,12 @@ class Companion:
         hush = getattr(getattr(self._session, "brain", None), "hush", None)
         if hush:
             hush()  # working out what they mean comes before reading what is on screen
+        if typed and not self.working:
+            # Typed into Freefall's own box: meant for it, and complete. Whether it is a job or a
+            # question, the mind that works answers it with the screen in view, as one model does in
+            # Skydive. Judging it first only made them wait (measured: 0.8 s before any step).
+            await self._do(typed)
+            return
         task = self.doing if self.working and not self.early else ""
         busy = asyncio.get_running_loop().call_later(1.0, self.label, "Thinking", "the model is busy, your words are kept")
         try:

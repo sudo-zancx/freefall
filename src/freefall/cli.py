@@ -556,7 +556,7 @@ async def _run_async(args, cfg: Config) -> int:
                            dry_run=not live, show_events=not args.quiet,
                            # Video input acts in quick batches: wait for the screen to go quiet
                            # before the next look, and never take done on trust.
-                           done_needs_look=video, text_turns=video, read_ahead=video, first_token_s=cfg.first_token_s, settle_quiet_s=0.12 if video else 0.0),
+                           done_needs_look=video, text_turns=video, read_ahead=video, first_token_s=cfg.first_token_s, first_words=cfg.first_words, settle_quiet_s=0.12 if video else 0.0),
     )
 
     overlay = None
@@ -842,6 +842,8 @@ async def _companion(args, cfg: Config) -> int:
     def voice(on: bool) -> None:
         if on and live is not None and live.brain is not None:
             live.brain.hush(3.0)
+        if on and live is None:
+            asyncio.ensure_future(here(quietly=True))  # they are speaking: be looking by the time they finish
         mate.ears.voice(on)
 
     overlay.on_voice = lambda on: loop.call_soon_threadsafe(voice, on)
@@ -866,8 +868,14 @@ async def _companion(args, cfg: Config) -> int:
             live.fresh()
         return ms
 
+    opening = asyncio.Lock()
+
     async def here(quietly: bool = False) -> LiveSession | None:
-        """The session, opened when first needed."""
+        """The session, opened when first needed (and ahead of that, so nobody waits for it)."""
+        async with opening:  # one session, however many ask for it at once
+            return await _here(quietly)
+
+    async def _here(quietly: bool = False) -> LiveSession | None:
         nonlocal live
         if live is None:
             from .capture.displays import pick_display
@@ -901,9 +909,20 @@ async def _companion(args, cfg: Config) -> int:
             await fresh()
 
     mate = Companion(provider.ask, here, fit, overlay.say, label=overlay.label)
-    ms = await fresh()
-    if ms:
+
+    def ahead() -> None:
+        """They are about to ask (the panel opened, a voice began): the screen is watched by then."""
+        if live is None:
+            asyncio.ensure_future(here(quietly=True))
+
+    overlay.on_compose = lambda on: on and loop.call_soon_threadsafe(ahead)
+    # The model, the safety check and the screen get ready side by side, not one after the other.
+    async def guard_ready() -> None:
         await SafetyGuard(provider.ask).ready()
+    ms, *_ = await asyncio.gather(fresh(), here(quietly=True), return_exceptions=True)
+    ms = ms if isinstance(ms, (int, float)) else None
+    if ms:
+        asyncio.ensure_future(guard_ready())
     print(f"model ready ({ms:.0f} ms)" if ms else "the model server did not answer; tasks will wait for it")
     last = time.monotonic()
     try:

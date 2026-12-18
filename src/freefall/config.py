@@ -151,6 +151,9 @@ class Config:
     # How long a turn waits for the model's first word. The panel counts the wait; past it the task
     # stops and says so, rather than sitting on "Thinking" while a server hangs or a queue never moves.
     first_token_s: float = 60.0
+    # A task's first turn without a picture where the front window's list of controls says enough:
+    # about 0.7 s sooner to the first step. The model still asks for a look where it needs one.
+    first_words: bool = True
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation

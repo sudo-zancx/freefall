@@ -104,6 +104,7 @@ class BrainConfig:
     settle_most_s: float = 1.0  # and no longer than this: some pages never stop moving
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
     first_token_s: float = 60.0  # a turn whose model has not begun answering by then stops, and says why
+    first_words: bool = False  # a task's first turn goes without a picture when the window's list says enough
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
     # How the planner writes X Y: "auto" (the provider's convention), "pixels"
@@ -1448,8 +1449,17 @@ class Brain:
             self._wants_look = True  # one scrolls to see: drawn content is in no list
         self._asked_look = False
         self._glimpse = glimpse
+        wanted_look = self._wants_look
         look = not self._skip_pixels(frame, table)
-        as_seen = not look and self.cfg.text_turns  # the picture it has is still true
+        # A picture costs a local server most of a turn (measured: 0.9 s against 0.2 s for the words
+        # alone). Where the window names its controls, the first steps (open the app, the page, type
+        # the words) need none: the first turn goes without, and the model can still look.
+        unseen = (look and turn == 1 and self.cfg.first_words and self.cfg.text_turns and not wanted_look and not ahead_seq
+                  and not self.extra_images and not self.cfg.guide and table is not None
+                  and (bool(getattr(table, "page", "")) or sum(1 for el in table.elements.values() if el.get("role") != "AXStaticText") >= 6))
+        if unseen:
+            look = False
+        as_seen = not look and self.cfg.text_turns and not unseen  # the picture it has is still true
         read = bool(ahead_seq) and (getattr(self.ring, "last_changed_t", None) or 0) <= next((f.t for f in self.ring.latest(64) if f.seq == ahead_seq), -1)
         if read:
             look = False  # it has just been shown exactly this
@@ -1496,7 +1506,7 @@ class Brain:
                 window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
                 feedback=self.feedback, hints=self.before + self.hints + [f"(So far {x})" for x in self._made_line()], held=self.executor.held.describe(), transcript=self._new_words(),
-                done=tally(self.confirmed) if turn > 2 else "", plan=self._plan_line(), says=self.order is not None, think=self.order is True,
+                done=tally(self.confirmed) if turn > 2 else "", plan=self._plan_line(), says=self.order is not None, think=self.order is True, unseen=unseen,
             )
             self._told = len(self.confirmed)
             self._page_read = self._page_read or bool(getattr(table, "page", ""))

@@ -286,7 +286,7 @@ def tally(steps: list[str], most: int = 14) -> str:
 def native_context(*, task: str, turn: int, window: str, elements: list[str] | None, picture: bool, steps: list[str],
                    feedback: list[str], hints: list[str], held: str, notes: list[str] | None = None,
                    transcript: list[str] | None = None, last_turn: bool = False, page: str = "", latest: list[str] | None = None,
-                   done: str = "", plan: str = "", says: bool = False, think: bool = False) -> str:
+                   done: str = "", plan: str = "", says: bool = False, think: bool = False, unseen: bool = False) -> str:
     """One turn's facts and nothing the system prompt already says: every token
     here is read anew, about 0.5 ms each on a local server."""
     lines = [f"The user {'says' if turn == 1 else 'said'}: {quote(task)}" if says else f"Task: {task}"]
@@ -315,7 +315,9 @@ def native_context(*, task: str, turn: int, window: str, elements: list[str] | N
         lines.append("Feedback: " + " | ".join(feedback[-4:]))
     if held not in ("", "none"):
         lines.append(f"Held keys: {held}")
-    lines.append(f"Front window: {window}" + ("" if picture or page else " (looks as in the last picture)"))
+    lines.append(f"Front window: {window}" + (
+        " (no picture yet: its list is below. The first steps rarely need one; for anything only a picture shows, write inspect 0 0 1000 1000 and nothing else)" if unseen
+        else "" if picture or page else " (looks as in the last picture)"))
     lines += elements or ["(no controls listed: work from the picture)"]
     if page:
         lines.append(page)

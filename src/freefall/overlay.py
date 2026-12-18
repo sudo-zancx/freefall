@@ -47,6 +47,7 @@ class Overlay:
         self.on_gone = on_gone
         self.on_hearing: Callable[[str], None] | None = None
         self.on_voice: Callable[[bool], None] | None = None  # somebody starts to speak, and pauses
+        self.on_compose: Callable[[bool], None] | None = None  # the typing field opened or closed
         self.on_said, self.on_call = on_said, on_call  # a call: each finished thought, and its start and end
         self._proc: subprocess.Popen | None = None
         self._ids = itertools.count(1)
@@ -93,6 +94,8 @@ class Overlay:
                 self.on_voice(rest == ["on"])
             elif word == "compose":
                 (COMPOSING.set if rest == ["on"] else COMPOSING.clear)()
+                if self.on_compose:
+                    self.on_compose(rest == ["on"])
             elif word == "call" and self.on_call:
                 self.on_call(rest == ["on"])
             elif word == "answer" and len(rest) == 2:

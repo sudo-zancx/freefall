@@ -468,3 +468,24 @@ def test_a_story_is_not_begun_on(mate):
         assert mate.over and not mate.ran
 
     asyncio.run(go())
+
+
+def test_typed_words_go_straight_to_work_without_a_judgment(mate):
+    """Typed into Freefall's own box it is meant for it and complete: no question first."""
+    async def go():
+        judged = []
+        m = mate.make()
+        real = m.talk.judge
+
+        async def judge(*a, **k):
+            judged.append(a)
+            return await real(*a, **k)
+
+        m.talk.judge = judge
+        m.says("open Calculator and work out 12 times 7")
+        await asyncio.sleep(0.2)
+        (task, _before), = mate.ran
+        assert task.startswith("open Calculator and work out 12 times 7")
+        assert judged == []
+
+    asyncio.run(go())
