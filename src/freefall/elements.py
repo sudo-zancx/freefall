@@ -22,7 +22,7 @@ from typing import Any
 from .commands import element_name, element_role, quote
 
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
-PROMPT_ELEMENTS = 60  # what one turn shows the model: every element is read again at each turn (~25 tokens each)
+PROMPT_ELEMENTS = 150  # what one turn shows the model: every element is read again at each turn (~25 tokens each)
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60

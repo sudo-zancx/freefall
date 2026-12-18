@@ -459,7 +459,7 @@ class OpenAICompatibleProvider:
         self.timing.mark_done()
 
 
-KEEP_SCREENS = 1  # screens the running conversation keeps; older ones become a few words (see compact)
+KEEP_SCREENS = 3  # screens the running conversation keeps; older ones become a few words (see compact)
 SLOW_LOOK_S = 8.0  # a look whose first word took longer than this switches to one picture per look
 
 
