@@ -216,3 +216,18 @@ def test_an_answer_that_points_at_the_value_instead_of_giving_it_is_held():
     assert value_missing("12 times 7 is 84.", "open Calculator and work out 12 times 7") == ""
     assert value_missing("Opened Safari.", "open Safari") == ""  # no value asked for
     assert value_missing("There are none.", "how many files are in the folder?") == ""
+
+
+def test_a_rename_said_as_is_now_is_checked_and_short_documents_count():
+    from types import SimpleNamespace as N
+
+    from freefall.brain.loop import claim_problem
+
+    folder = N(title="files", document="/tmp/x/files/", edited=None,
+               elements={1: {"role": "AXRow", "title": ""}, 2: {"role": "AXTextField", "value": "draft.txt"}})
+    why = claim_problem("draft.txt is now final.txt.", "In Finder, rename the file draft.txt in /tmp/x/files to final.txt.", folder, "Finder")
+    assert "final.txt" in why
+    short = N(title="story.txt", document="/tmp/x/story.txt", edited=False,
+              elements={1: {"role": "AXTextArea", "value": "A cat. The cat. My cat."}, 2: {"role": "AXTextField", "value": "dog"}})
+    task = 'Open /tmp/x/story.txt in TextEdit, replace every "cat" with "dog", and save the file.'
+    assert "still has" in claim_problem('Replaced every "cat" with "dog" and saved the file.', task, short, "TextEdit")

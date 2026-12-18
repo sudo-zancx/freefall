@@ -93,7 +93,7 @@ def document_words(table) -> str:
 FILE_NAME = re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{0,4}\b")
 SAVES = re.compile(r"\b(sav(?:e|ed|es|ing)|written|wrote|writes?|stored|in it|now (?:ends|says|reads|contains|holds|has))\b", re.I)
 MOVES = re.compile(r"\b(mov(?:e|ed|es|ing)|put|now in|into|inside|organi[sz]ed|sorted)\b", re.I)
-RENAMED = re.compile(r"\brenam\w*\s+(?:the\s+file\s+)?([\w.-]+\.\w+)\s+(?:to|as|into)\s+([\w.-]+\.\w+)", re.I)
+RENAMED = re.compile(r"\brenam\w*\s+(?:the\s+file\s+)?([\w.-]+\.\w+)\s+(?:to|as|into)\s+([\w.-]+\.\w+)|\b([\w.-]+\.\w+)\s+(?:is\s+now(?:\s+(?:called|named))?|(?:has\s+been|was)\s+renamed\s+(?:to|as))\s+([\w.-]+\.\w+)|\b([\w.-]+\.\w+)\s*(?:->|\u2192)\s*([\w.-]+\.\w+)", re.I)
 NOT_DONE = re.compile(r"\b(not|cannot|unable|failed|is left|left for you|only you)\b|n't\b", re.I)
 LISTS = {"AXRow", "AXCell", "AXImage", "AXStaticText", "AXTextField"}
 
@@ -148,7 +148,7 @@ def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
             return f"the document in front, {quote(title)}, is not saved as {' or '.join(quote(n) for n in named)}."
     if focus != "Finder" and (m := REPLACED.search(task) or REPLACED_NOW.search(claim)):
         # "replace every cat with dog": the document's own text says whether that happened.
-        texts = [str(el.get("value") or "") for el in table.elements.values() if el.get("role") in ("AXTextArea", "AXTextField", "AXWebArea") and len(str(el.get("value") or "")) > 40]
+        texts = [str(el.get("value") or "") for el in table.elements.values() if el.get("role") in ("AXTextArea", "AXWebArea") and str(el.get("value") or "").strip()]
         if texts:
             body = max(texts, key=len)
             old, new = m.group(1), m.group(2)
@@ -161,7 +161,7 @@ def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
     listed = {str(el.get("title") or el.get("value") or "").strip().casefold() for el in table.elements.values() if el.get("role") in LISTS}
     a_list = any(el.get("role") in ("AXRow", "AXCell") for el in table.elements.values()) or path.endswith("/")
     if m := RENAMED.search(claim):
-        old, new = m.group(1), m.group(2)
+        old, new = [g for g in m.groups() if g][:2]
         if not a_list:
             return f"the window in front, {quote(title)}, lists no files, so nothing shows {quote(new)}. Look in the folder of the file: is {quote(new)} there, and {quote(old)} gone?"
         if new.casefold() not in listed:
