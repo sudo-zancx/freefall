@@ -489,3 +489,17 @@ def test_typed_words_go_straight_to_work_without_a_judgment(mate):
         assert judged == []
 
     asyncio.run(go())
+
+
+def test_the_panel_switches_reach_python():
+    from freefall import overlay as ov
+
+    got = []
+    o = ov.Overlay.__new__(ov.Overlay)
+    o.on_stop = o.on_task = o.on_gone = o.on_said = o.on_call = o.on_hearing = o.on_voice = o.on_compose = None
+    o.on_mode, o.on_pace = (lambda m: got.append(("mode", m))), (lambda p: got.append(("pace", p)))
+    o._asked = {}
+    o._proc = SimpleNamespace(stdout=iter(["mode guide\n", "pace fast\n", "pace warp\n", "mode act\n"]))
+    o._listen()
+    assert got == [("mode", "guide"), ("pace", "fast"), ("mode", "act")]
+    assert ov.PANEL_PACES["deliberate"] == "careful"

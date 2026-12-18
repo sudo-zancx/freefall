@@ -38,6 +38,10 @@ def client_path() -> Path | None:
     return p if p.is_file() else None
 
 
+# The panel's speed setting and the executor's pace for it (commands.PACES).
+PANEL_PACES = {"deliberate": "careful", "balanced": "normal", "fast": "fast"}
+
+
 class Overlay:
     def __init__(self, on_stop: Callable[[], None] | None = None, argv: list[str] | None = None,
                  on_task: Callable[[str], None] | None = None, on_gone: Callable[[], None] | None = None,
@@ -48,6 +52,8 @@ class Overlay:
         self.on_hearing: Callable[[str], None] | None = None
         self.on_voice: Callable[[bool], None] | None = None  # somebody starts to speak, and pauses
         self.on_compose: Callable[[bool], None] | None = None  # the typing field opened or closed
+        self.on_mode: Callable[[str], None] | None = None  # the panel's Act / Guide switch: "act" | "guide"
+        self.on_pace: Callable[[str], None] | None = None  # the panel's speed: "deliberate" | "balanced" | "fast"
         self.on_said, self.on_call = on_said, on_call  # a call: each finished thought, and its start and end
         self._proc: subprocess.Popen | None = None
         self._ids = itertools.count(1)
@@ -96,6 +102,10 @@ class Overlay:
                 (COMPOSING.set if rest == ["on"] else COMPOSING.clear)()
                 if self.on_compose:
                     self.on_compose(rest == ["on"])
+            elif word == "mode" and rest and rest[0] in ("act", "guide") and self.on_mode:
+                self.on_mode(rest[0])
+            elif word == "pace" and rest and rest[0] in PANEL_PACES and self.on_pace:
+                self.on_pace(rest[0])
             elif word == "call" and self.on_call:
                 self.on_call(rest == ["on"])
             elif word == "answer" and len(rest) == 2:
@@ -144,6 +154,10 @@ class Overlay:
             self._proc.stdin.flush()
         except (OSError, ValueError):
             self._proc = None
+
+    def state(self, mode: str | None = None, pace: str | None = None) -> None:
+        """Show the panel's switches as they are (an older client ignores the fields)."""
+        self._send(**({"mode": mode} if mode else {}), **({"pace": pace} if pace else {}))
 
     def label(self, label: str, detail: str | None = None) -> None:
         self._send(label=label, **({"detail": detail} if detail else {}))

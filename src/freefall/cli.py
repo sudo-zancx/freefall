@@ -901,6 +901,8 @@ async def _companion(args, cfg: Config) -> int:
                 return None
             live = s
             s.call = on_call
+            if getattr(s, "executor", None) is not None:
+                s.executor.pace = chosen["pace"]
         return live
 
     async def fit(s: LiveSession) -> None:
@@ -916,6 +918,26 @@ async def _companion(args, cfg: Config) -> int:
             asyncio.ensure_future(here(quietly=True))
 
     overlay.on_compose = lambda on: on and loop.call_soon_threadsafe(ahead)
+
+    # The panel's switches. Guide: it shows and tells, and never acts. Pace: how fast its pointer and keys go.
+    from .overlay import PANEL_PACES
+    chosen = {"pace": "normal"}
+
+    def mode(which: str) -> None:
+        cfg.guide = which == "guide"
+        if live is not None and live.brain is not None and live.brain.cfg.guide != cfg.guide:
+            live.brain.cfg.guide = cfg.guide
+            live.fresh()  # another way of working is another conversation
+        overlay.state(mode=which)
+
+    def pace(which: str) -> None:
+        chosen["pace"] = PANEL_PACES[which]
+        if live is not None and getattr(live, "executor", None) is not None:
+            live.executor.pace = chosen["pace"]
+        overlay.state(pace=which)
+
+    overlay.on_mode = lambda which: loop.call_soon_threadsafe(mode, which)
+    overlay.on_pace = lambda which: loop.call_soon_threadsafe(pace, which)
     # The model, the safety check and the screen get ready side by side, not one after the other.
     async def guard_ready() -> None:
         await SafetyGuard(provider.ask).ready()
