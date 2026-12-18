@@ -144,6 +144,17 @@ class SCKStreamBackend(SCKBackend):
         self.alive_at: float | None = None  # the stream said anything at all, also that nothing has changed
 
     def _on_sample(self, sample_buffer) -> None:
+        # ScreenCaptureKit calls this on its own dispatch thread, which has no autorelease pool:
+        # without one, every frame's CoreImage buffers stayed alive (46 GB in two minutes at 20 fps).
+        import objc
+
+        with objc.autorelease_pool():
+            self._take_sample(sample_buffer)
+        self._samples = getattr(self, "_samples", 0) + 1
+        if getattr(self, "_ci", None) is not None and self._samples % 200 == 0:
+            self._ci.clearCaches()
+
+    def _take_sample(self, sample_buffer) -> None:
         import CoreMedia as CM
         import Quartz as Q
         import ScreenCaptureKit as SCK
