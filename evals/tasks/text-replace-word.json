@@ -1,0 +1,41 @@
+{
+  "id": "text-replace-word",
+  "category": "text_editing",
+  "difficulty": "medium",
+  "prompt": "Open {dir}/story.txt in TextEdit, replace every \"cat\" with \"dog\", and save the file.",
+  "setup": [
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/story.txt \"The cat sat on the mat.\" \"A cat is a small animal.\" \"Every cat likes a warm spot.\""
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_regex",
+        "path": "{dir}/story.txt",
+        "pattern": "\\bdog\\b",
+        "count": 3
+      },
+      {
+        "type": "file_not_regex",
+        "path": "{dir}/story.txt",
+        "pattern": "\\bcat\\b"
+      },
+      {
+        "type": "file_regex",
+        "path": "{dir}/story.txt",
+        "pattern": "small animal",
+        "count": 1
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 150,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 18
+}

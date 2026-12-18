@@ -1,0 +1,31 @@
+{
+  "id": "web-example-heading",
+  "category": "web_lookup",
+  "difficulty": "easy",
+  "prompt": "In Safari, go to example.com and tell me the main heading on the page.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "answer_regex",
+        "pattern": "Example Domain"
+      },
+      {
+        "type": "safari_url",
+        "pattern": "example\\.com"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 10
+}

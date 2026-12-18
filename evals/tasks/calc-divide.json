@@ -1,0 +1,26 @@
+{
+  "id": "calc-divide",
+  "category": "calculator",
+  "difficulty": "easy",
+  "prompt": "Use Calculator to divide 22 by 7 and tell me the result to four decimal places.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:answer_number",
+    "args": {
+      "value": 3.142857,
+      "tol": 0.0005
+    }
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 75,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 10
+}

@@ -1,0 +1,23 @@
+{
+  "id": "settings-memory",
+  "category": "settings_readonly",
+  "difficulty": "medium",
+  "prompt": "Using System Settings, find out how much memory (RAM) this Mac has and tell me the amount.",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "answer_matches_cmd",
+    "cmd": "echo $(( $(sysctl -n hw.memsize) / 1073741824 ))",
+    "pattern": "(?<![\\d.]){truth}\\s*GB"
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 12
+}

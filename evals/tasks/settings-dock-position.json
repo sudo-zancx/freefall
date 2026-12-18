@@ -1,0 +1,27 @@
+{
+  "id": "settings-dock-position",
+  "category": "settings_readonly",
+  "difficulty": "medium",
+  "prompt": "Open the Dock settings in System Settings and tell me where the Dock is positioned on the screen: left, bottom or right. Do not change anything.",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "answer_matches_cmd",
+    "cmd": "defaults read com.apple.dock orientation 2>/dev/null || echo bottom",
+    "map": {
+      "left": "\\bleft\\b",
+      "bottom": "\\bbottom\\b",
+      "right": "\\bright\\b"
+    }
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 12
+}

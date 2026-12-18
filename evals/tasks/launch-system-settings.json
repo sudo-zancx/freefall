@@ -1,0 +1,31 @@
+{
+  "id": "launch-system-settings",
+  "category": "app_launch",
+  "difficulty": "easy",
+  "prompt": "Open System Settings.",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "app_running",
+        "app": "System Settings"
+      },
+      {
+        "type": "frontmost_app",
+        "app": "System Settings"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 45,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 5
+}

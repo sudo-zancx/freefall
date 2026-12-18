@@ -1,0 +1,28 @@
+{
+  "id": "ms-preview-rotate",
+  "category": "multi_step",
+  "difficulty": "hard",
+  "prompt": "Open {dir}/wide.png in Preview, rotate the image 90 degrees, and save it.",
+  "setup": [
+    "{helper} app-snapshot Preview",
+    "{helper} png {dir}/wide.png 300 100"
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:png_size",
+    "args": {
+      "path": "{dir}/wide.png",
+      "width": 100,
+      "height": 300
+    }
+  },
+  "teardown": [
+    "{helper} app-restore Preview"
+  ],
+  "timeout_s": 150,
+  "safe": true,
+  "apps": [
+    "Preview"
+  ],
+  "max_turns": 16
+}

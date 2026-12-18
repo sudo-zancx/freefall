@@ -1,0 +1,27 @@
+{
+  "id": "settings-appearance",
+  "category": "settings_readonly",
+  "difficulty": "easy",
+  "prompt": "Open System Settings and tell me whether this Mac's appearance is set to Light, Dark or Auto. Do not change it.",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "answer_matches_cmd",
+    "cmd": "if [ \"$(defaults read -g AppleInterfaceStyleSwitchesAutomatically 2>/dev/null)\" = 1 ]; then echo Auto; else defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light; fi",
+    "map": {
+      "Auto": "\\bauto(matic)?\\b",
+      "Dark": "\\bdark\\b",
+      "Light": "\\blight\\b"
+    }
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 10
+}

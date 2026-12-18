@@ -1,0 +1,36 @@
+{
+  "id": "calc-chain",
+  "category": "calculator",
+  "difficulty": "medium",
+  "prompt": "Use Calculator to work out (125 + 375) ÷ 4 − 19 and tell me the result.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "any_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_number",
+        "args": {
+          "value": 106,
+          "tol": 1e-06
+        }
+      },
+      {
+        "type": "ax_text",
+        "app": "Calculator",
+        "pattern": "(^|\\D)106($|\\D)"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 12
+}

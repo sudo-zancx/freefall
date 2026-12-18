@@ -1,0 +1,36 @@
+{
+  "id": "calc-multiply",
+  "category": "calculator",
+  "difficulty": "easy",
+  "prompt": "Use Calculator to compute 1234 × 5678 and tell me the result.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "any_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_number",
+        "args": {
+          "value": 7006652,
+          "tol": 1e-06
+        }
+      },
+      {
+        "type": "ax_text",
+        "app": "Calculator",
+        "pattern": "7\\D?006\\D?652"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 75,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 10
+}

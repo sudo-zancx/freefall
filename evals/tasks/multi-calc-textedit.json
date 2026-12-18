@@ -1,0 +1,40 @@
+{
+  "id": "multi-calc-textedit",
+  "category": "multi_app",
+  "difficulty": "medium",
+  "prompt": "Use Calculator to work out 37 × 43, then open {dir}/result.txt in TextEdit, write the answer on a new line after \"Result:\", and save the file.",
+  "setup": [
+    "{helper} quit Calculator",
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/result.txt \"Result:\""
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:file_number",
+        "args": {
+          "path": "{dir}/result.txt",
+          "value": 1591
+        }
+      },
+      {
+        "type": "file_regex",
+        "path": "{dir}/result.txt",
+        "pattern": "Result:"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator",
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 180,
+  "safe": true,
+  "apps": [
+    "Calculator",
+    "TextEdit"
+  ],
+  "max_turns": 20
+}

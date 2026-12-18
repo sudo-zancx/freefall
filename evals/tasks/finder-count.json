@@ -1,0 +1,33 @@
+{
+  "id": "finder-count",
+  "category": "finder",
+  "difficulty": "easy",
+  "prompt": "Using Finder, tell me how many files are in the folder {dir}/inbox.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} lines {dir}/inbox/a1.txt \"x\"",
+    "{helper} lines {dir}/inbox/b2.txt \"x\"",
+    "{helper} lines {dir}/inbox/c3.txt \"x\"",
+    "{helper} lines {dir}/inbox/d4.txt \"x\"",
+    "{helper} lines {dir}/inbox/e5.txt \"x\"",
+    "{helper} lines {dir}/inbox/f6.txt \"x\"",
+    "{helper} lines {dir}/inbox/g7.txt \"x\""
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:answer_number",
+    "args": {
+      "value": 7,
+      "tol": 1e-06
+    }
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 10
+}

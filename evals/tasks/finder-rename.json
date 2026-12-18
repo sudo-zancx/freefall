@@ -1,0 +1,37 @@
+{
+  "id": "finder-rename",
+  "category": "finder",
+  "difficulty": "medium",
+  "prompt": "In Finder, rename the file draft.txt in {dir}/files to final.txt.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} lines {dir}/files/draft.txt \"quarterly plan\""
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_exists",
+        "path": "{dir}/files/final.txt"
+      },
+      {
+        "type": "file_absent",
+        "path": "{dir}/files/draft.txt"
+      },
+      {
+        "type": "file_regex",
+        "path": "{dir}/files/final.txt",
+        "pattern": "quarterly plan"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 12
+}

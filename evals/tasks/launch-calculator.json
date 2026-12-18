@@ -1,0 +1,31 @@
+{
+  "id": "launch-calculator",
+  "category": "app_launch",
+  "difficulty": "easy",
+  "prompt": "Open Calculator.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "app_running",
+        "app": "Calculator"
+      },
+      {
+        "type": "frontmost_app",
+        "app": "Calculator"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 45,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 5
+}

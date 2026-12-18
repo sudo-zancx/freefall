@@ -1,0 +1,48 @@
+{
+  "id": "ms-finder-organize",
+  "category": "multi_step",
+  "difficulty": "hard",
+  "prompt": "In Finder, inside the folder {dir}/mixed, create two folders named text and images, then move the .txt files into text and the .png files into images.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} lines {dir}/mixed/a.txt \"a\"",
+    "{helper} lines {dir}/mixed/b.txt \"b\"",
+    "{helper} png {dir}/mixed/c.png 32 32",
+    "{helper} png {dir}/mixed/d.png 48 48"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_exists",
+        "path": "{dir}/mixed/text/a.txt"
+      },
+      {
+        "type": "file_exists",
+        "path": "{dir}/mixed/text/b.txt"
+      },
+      {
+        "type": "file_exists",
+        "path": "{dir}/mixed/images/c.png"
+      },
+      {
+        "type": "file_exists",
+        "path": "{dir}/mixed/images/d.png"
+      },
+      {
+        "type": "dir_count",
+        "path": "{dir}/mixed",
+        "count": 2
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 240,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 25
+}

@@ -1,0 +1,23 @@
+{
+  "id": "text-read-code",
+  "category": "text_editing",
+  "difficulty": "easy",
+  "prompt": "Open the file {dir}/memo.txt in TextEdit and tell me the code written in it.",
+  "setup": [
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/memo.txt \"Project log\" \"The access code is: KESTREL-7731\" \"End of file\""
+  ],
+  "checker": {
+    "type": "answer_regex",
+    "pattern": "KESTREL[- ]?7731"
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 75,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 8
+}

@@ -1,0 +1,27 @@
+{
+  "id": "multi-web-textedit",
+  "category": "multi_app",
+  "difficulty": "hard",
+  "prompt": "In Safari, find the main heading of example.com. Then open {dir}/answer.txt in TextEdit, type that heading into it, and save the file.",
+  "setup": [
+    "{helper} safari-open about:blank",
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/answer.txt"
+  ],
+  "checker": {
+    "type": "file_regex",
+    "path": "{dir}/answer.txt",
+    "pattern": "Example Domain"
+  },
+  "teardown": [
+    "{helper} safari-restore",
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 180,
+  "safe": true,
+  "apps": [
+    "Safari",
+    "TextEdit"
+  ],
+  "max_turns": 20
+}

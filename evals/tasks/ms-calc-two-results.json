@@ -1,0 +1,43 @@
+{
+  "id": "ms-calc-two-results",
+  "category": "multi_step",
+  "difficulty": "hard",
+  "prompt": "Use Calculator to find 15% of 840, then subtract that from 840. Open {dir}/sale.txt in TextEdit, write both numbers on separate lines, and save the file.",
+  "setup": [
+    "{helper} quit Calculator",
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/sale.txt"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:file_number",
+        "args": {
+          "path": "{dir}/sale.txt",
+          "value": 126
+        }
+      },
+      {
+        "type": "python",
+        "func": "evals.custom_checks:file_number",
+        "args": {
+          "path": "{dir}/sale.txt",
+          "value": 714
+        }
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator",
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 240,
+  "safe": true,
+  "apps": [
+    "Calculator",
+    "TextEdit"
+  ],
+  "max_turns": 25
+}

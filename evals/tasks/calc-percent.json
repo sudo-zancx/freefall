@@ -1,0 +1,36 @@
+{
+  "id": "calc-percent",
+  "category": "calculator",
+  "difficulty": "medium",
+  "prompt": "Use Calculator to find 17.5% of 2480 and tell me the answer.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "any_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_number",
+        "args": {
+          "value": 434,
+          "tol": 1e-06
+        }
+      },
+      {
+        "type": "ax_text",
+        "app": "Calculator",
+        "pattern": "(^|\\D)434($|\\D)"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 12
+}

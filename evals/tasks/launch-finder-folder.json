@@ -1,0 +1,25 @@
+{
+  "id": "launch-finder-folder",
+  "category": "app_launch",
+  "difficulty": "easy",
+  "prompt": "Open the folder {dir}/projects in Finder.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "mkdir -p {dir}/projects",
+    "{helper} lines {dir}/projects/plan.txt \"plan\""
+  ],
+  "checker": {
+    "type": "window_title",
+    "app": "Finder",
+    "pattern": "\\bprojects\\b"
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 45,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 6
+}

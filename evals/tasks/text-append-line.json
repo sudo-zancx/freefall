@@ -1,0 +1,32 @@
+{
+  "id": "text-append-line",
+  "category": "text_editing",
+  "difficulty": "medium",
+  "prompt": "Open {dir}/todo.txt in TextEdit, add a new last line that says: water the plants. Then save the file.",
+  "setup": [
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/todo.txt \"call the plumber\" \"book the dentist\" \"renew library card\""
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:last_line",
+    "args": {
+      "path": "{dir}/todo.txt",
+      "text": "water the plants",
+      "keep": [
+        "call the plumber",
+        "book the dentist",
+        "renew library card"
+      ]
+    }
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 15
+}

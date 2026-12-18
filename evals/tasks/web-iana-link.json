@@ -1,0 +1,31 @@
+{
+  "id": "web-iana-link",
+  "category": "web_lookup",
+  "difficulty": "medium",
+  "prompt": "In Safari, open example.com, follow its link for more information, and tell me which organization's website you land on.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "answer_regex",
+        "pattern": "IANA|Internet Assigned Numbers Authority"
+      },
+      {
+        "type": "safari_url",
+        "pattern": "iana\\.org"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 14
+}

@@ -1,0 +1,36 @@
+{
+  "id": "calc-power",
+  "category": "calculator",
+  "difficulty": "hard",
+  "prompt": "Use Calculator to compute 2 to the power of 20 (switch to the scientific layout if you need to) and tell me the result.",
+  "setup": [
+    "{helper} quit Calculator"
+  ],
+  "checker": {
+    "type": "any_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_number",
+        "args": {
+          "value": 1048576,
+          "tol": 1e-06
+        }
+      },
+      {
+        "type": "ax_text",
+        "app": "Calculator",
+        "pattern": "1\\D?048\\D?576"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} quit Calculator"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Calculator"
+  ],
+  "max_turns": 15
+}

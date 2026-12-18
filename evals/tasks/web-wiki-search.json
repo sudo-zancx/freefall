@@ -1,0 +1,35 @@
+{
+  "id": "web-wiki-search",
+  "category": "web_lookup",
+  "difficulty": "hard",
+  "prompt": "In Safari, go to en.wikipedia.org, use the site's own search box to find the article about Ada Lovelace, and tell me the year she was born.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_number",
+        "args": {
+          "value": 1815,
+          "tol": 1e-06
+        }
+      },
+      {
+        "type": "safari_url",
+        "pattern": "wikipedia\\.org/wiki/Ada_Lovelace"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 150,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 18
+}

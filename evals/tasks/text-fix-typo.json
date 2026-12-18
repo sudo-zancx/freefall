@@ -1,0 +1,41 @@
+{
+  "id": "text-fix-typo",
+  "category": "text_editing",
+  "difficulty": "easy",
+  "prompt": "Open {dir}/letter.txt in TextEdit, correct the misspelled word \"recieve\" to \"receive\", and save the file.",
+  "setup": [
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/letter.txt \"Hello Sam,\" \"I will recieve the parcel tomorrow.\" \"Thanks,\" \"Alex\""
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_regex",
+        "path": "{dir}/letter.txt",
+        "pattern": "I will receive the parcel tomorrow\\.",
+        "count": 1
+      },
+      {
+        "type": "file_not_regex",
+        "path": "{dir}/letter.txt",
+        "pattern": "recieve"
+      },
+      {
+        "type": "file_regex",
+        "path": "{dir}/letter.txt",
+        "pattern": "^Thanks,$",
+        "count": 1
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 15
+}

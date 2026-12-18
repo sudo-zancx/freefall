@@ -1,0 +1,31 @@
+{
+  "id": "web-wiki-apollo",
+  "category": "web_lookup",
+  "difficulty": "medium",
+  "prompt": "In Safari, look up Apollo 11 on English Wikipedia and tell me the date the lunar module landed on the Moon.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "answer_regex",
+        "pattern": "20 July,? 1969|July 20,? 1969|1969-07-20"
+      },
+      {
+        "type": "safari_url",
+        "pattern": "wikipedia\\.org/wiki/Apollo_11"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 14
+}

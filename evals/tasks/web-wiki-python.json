@@ -1,0 +1,31 @@
+{
+  "id": "web-wiki-python",
+  "category": "web_lookup",
+  "difficulty": "medium",
+  "prompt": "In Safari, open the English Wikipedia article on the Python programming language and tell me who designed the language.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "answer_regex",
+        "pattern": "Guido"
+      },
+      {
+        "type": "safari_url",
+        "pattern": "wikipedia\\.org/wiki/Python_\\(programming_language\\)"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 14
+}

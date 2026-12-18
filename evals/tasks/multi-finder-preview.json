@@ -1,0 +1,33 @@
+{
+  "id": "multi-finder-preview",
+  "category": "multi_app",
+  "difficulty": "medium",
+  "prompt": "In Finder, open the folder {dir}/pictures, open the PNG image there in Preview, and tell me its size in pixels (width and height).",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} app-snapshot Preview",
+    "{helper} png {dir}/pictures/banner.png 320 200",
+    "{helper} lines {dir}/pictures/readme.txt \"one image\""
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:answer_numbers",
+    "args": {
+      "values": [
+        320,
+        200
+      ]
+    }
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}",
+    "{helper} app-restore Preview"
+  ],
+  "timeout_s": 150,
+  "safe": true,
+  "apps": [
+    "Finder",
+    "Preview"
+  ],
+  "max_turns": 16
+}

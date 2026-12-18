@@ -1,0 +1,41 @@
+{
+  "id": "ms-wiki-two-facts",
+  "category": "multi_step",
+  "difficulty": "hard",
+  "prompt": "Using English Wikipedia in Safari, find the birth years of Alan Turing and Grace Hopper. Tell me both years and which of them was born first.",
+  "setup": [
+    "{helper} safari-open about:blank"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "python",
+        "func": "evals.custom_checks:answer_numbers",
+        "args": {
+          "values": [
+            1912,
+            1906
+          ]
+        }
+      },
+      {
+        "type": "answer_regex",
+        "pattern": "Hopper"
+      },
+      {
+        "type": "safari_url",
+        "pattern": "wikipedia\\.org"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} safari-restore"
+  ],
+  "timeout_s": 240,
+  "safe": true,
+  "apps": [
+    "Safari"
+  ],
+  "max_turns": 25
+}

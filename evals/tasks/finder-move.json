@@ -1,0 +1,33 @@
+{
+  "id": "finder-move",
+  "category": "finder",
+  "difficulty": "medium",
+  "prompt": "In Finder, move photo.png from {dir}/shots into the archive folder that is inside the same folder.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "mkdir -p {dir}/shots/archive",
+    "{helper} png {dir}/shots/photo.png 64 64"
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_exists",
+        "path": "{dir}/shots/archive/photo.png"
+      },
+      {
+        "type": "file_absent",
+        "path": "{dir}/shots/photo.png"
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 14
+}

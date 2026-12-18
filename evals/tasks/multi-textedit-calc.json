@@ -1,0 +1,30 @@
+{
+  "id": "multi-textedit-calc",
+  "category": "multi_app",
+  "difficulty": "medium",
+  "prompt": "Open {dir}/prices.txt in TextEdit, add up the three prices listed there using Calculator, and tell me the total.",
+  "setup": [
+    "{helper} quit Calculator",
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/prices.txt \"Lamp 24.50\" \"Chair 89.99\" \"Rug 135.25\""
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:answer_number",
+    "args": {
+      "value": 249.74,
+      "tol": 0.005
+    }
+  },
+  "teardown": [
+    "{helper} quit Calculator",
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 180,
+  "safe": true,
+  "apps": [
+    "TextEdit",
+    "Calculator"
+  ],
+  "max_turns": 20
+}

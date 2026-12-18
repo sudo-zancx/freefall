@@ -1,0 +1,26 @@
+{
+  "id": "settings-dock-autohide",
+  "category": "settings_readonly",
+  "difficulty": "medium",
+  "prompt": "In System Settings, check whether the Dock is set to automatically hide and show. Answer on or off. Do not change it.",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "answer_matches_cmd",
+    "cmd": "defaults read com.apple.dock autohide 2>/dev/null || echo 0",
+    "map": {
+      "1": "^(?!.*\\b(off|disabled)\\b).*\\b(on|enabled|yes)\\b",
+      "0": "\\b(off|disabled)\\b|^\\W*no\\b"
+    }
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 12
+}

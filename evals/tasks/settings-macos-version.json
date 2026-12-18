@@ -1,0 +1,22 @@
+{
+  "id": "settings-macos-version",
+  "category": "settings_readonly",
+  "difficulty": "easy",
+  "prompt": "Open System Settings and tell me which version of macOS this Mac is running (the version number shown in About).",
+  "setup": [
+    "{helper} quit 'System Settings'"
+  ],
+  "checker": {
+    "type": "answer_matches_cmd",
+    "cmd": "sw_vers -productVersion | cut -d. -f1-2"
+  },
+  "teardown": [
+    "{helper} quit 'System Settings'"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "System Settings"
+  ],
+  "max_turns": 10
+}

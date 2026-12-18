@@ -1,0 +1,23 @@
+{
+  "id": "finder-new-folder",
+  "category": "finder",
+  "difficulty": "easy",
+  "prompt": "In Finder, open the folder {dir}/work and create a new folder in it named reports.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "mkdir -p {dir}/work"
+  ],
+  "checker": {
+    "type": "shell",
+    "cmd": "test -d {dir}/work/reports"
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 90,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 10
+}

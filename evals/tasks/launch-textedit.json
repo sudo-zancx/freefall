@@ -1,0 +1,23 @@
+{
+  "id": "launch-textedit",
+  "category": "app_launch",
+  "difficulty": "easy",
+  "prompt": "Open TextEdit.",
+  "setup": [
+    "{helper} app-snapshot TextEdit"
+  ],
+  "checker": {
+    "type": "frontmost_app",
+    "app": "TextEdit"
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 45,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 5,
+  "notes": "Checks TextEdit is frontmost, so it also passes if TextEdit was already running in the background."
+}

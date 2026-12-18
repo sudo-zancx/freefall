@@ -1,0 +1,33 @@
+{
+  "id": "ms-sort-lines",
+  "category": "multi_step",
+  "difficulty": "hard",
+  "prompt": "Open {dir}/fruit.txt in TextEdit, reorder its lines alphabetically from A to Z, and save the file.",
+  "setup": [
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/fruit.txt \"Pear\" \"Banana\" \"Mango\" \"Apple\" \"Cherry\""
+  ],
+  "checker": {
+    "type": "python",
+    "func": "evals.custom_checks:lines_sorted",
+    "args": {
+      "path": "{dir}/fruit.txt",
+      "lines": [
+        "Pear",
+        "Banana",
+        "Mango",
+        "Apple",
+        "Cherry"
+      ]
+    }
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 240,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 25
+}

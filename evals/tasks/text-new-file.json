@@ -1,0 +1,24 @@
+{
+  "id": "text-new-file",
+  "category": "text_editing",
+  "difficulty": "hard",
+  "prompt": "In TextEdit, create a new document containing exactly the text: Freefall eval 42. Save it in the folder {dir} with the name hello.txt.",
+  "setup": [
+    "{helper} app-snapshot TextEdit"
+  ],
+  "checker": {
+    "type": "file_regex",
+    "path": "{dir}/hello*",
+    "pattern": "Freefall eval 42"
+  },
+  "teardown": [
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 150,
+  "safe": true,
+  "apps": [
+    "TextEdit"
+  ],
+  "max_turns": 20,
+  "notes": "TextEdit may save as RTF (hello.txt.rtf or hello.rtf); the checker accepts any hello* file and strips RTF."
+}

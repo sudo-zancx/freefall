@@ -1,0 +1,44 @@
+{
+  "id": "multi-finder-textedit",
+  "category": "multi_app",
+  "difficulty": "medium",
+  "prompt": "In Finder, go to the folder {dir}/project, open readme.txt in TextEdit, change the word draft to final, and save the file.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} app-snapshot TextEdit",
+    "{helper} lines {dir}/project/readme.txt \"Status: draft\" \"Owner: Robin\""
+  ],
+  "checker": {
+    "type": "all_of",
+    "checks": [
+      {
+        "type": "file_regex",
+        "path": "{dir}/project/readme.txt",
+        "pattern": "^Status: final$",
+        "count": 1
+      },
+      {
+        "type": "file_not_regex",
+        "path": "{dir}/project/readme.txt",
+        "pattern": "\\bdraft\\b"
+      },
+      {
+        "type": "file_regex",
+        "path": "{dir}/project/readme.txt",
+        "pattern": "^Owner: Robin$",
+        "count": 1
+      }
+    ]
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}",
+    "{helper} app-restore TextEdit"
+  ],
+  "timeout_s": 180,
+  "safe": true,
+  "apps": [
+    "Finder",
+    "TextEdit"
+  ],
+  "max_turns": 20
+}

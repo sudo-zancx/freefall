@@ -1,0 +1,25 @@
+{
+  "id": "finder-largest",
+  "category": "finder",
+  "difficulty": "medium",
+  "prompt": "In Finder, open the folder {dir}/sizes and tell me which file in it is the largest.",
+  "setup": [
+    "{helper} finder-snapshot",
+    "{helper} sized {dir}/sizes/alpha.bin 2000",
+    "{helper} sized {dir}/sizes/beta.bin 250000",
+    "{helper} sized {dir}/sizes/gamma.bin 9000"
+  ],
+  "checker": {
+    "type": "answer_regex",
+    "pattern": "\\bbeta\\b"
+  },
+  "teardown": [
+    "{helper} finder-close-ours {dir}"
+  ],
+  "timeout_s": 120,
+  "safe": true,
+  "apps": [
+    "Finder"
+  ],
+  "max_turns": 14
+}
