@@ -122,6 +122,25 @@ class SCKBackend:
 SILENT_S = 1.0  # a running stream says something about 20 times a second
 
 
+def _pixels_to_pil(pixels) -> "Image.Image | None":
+    """A BGRA CVPixelBuffer as an RGB PIL image, copied out while the buffer is locked.
+    CoreImage was used here before and kept every frame's buffers (gigabytes a minute)."""
+    import Quartz as Q
+
+    if Q.CVPixelBufferLockBaseAddress(pixels, 1) != 0:  # 1: kCVPixelBufferLock_ReadOnly
+        return None
+    try:
+        w, h = Q.CVPixelBufferGetWidth(pixels), Q.CVPixelBufferGetHeight(pixels)
+        row = Q.CVPixelBufferGetBytesPerRow(pixels)
+        base = Q.CVPixelBufferGetBaseAddress(pixels)
+        if not base or not w or not h:
+            return None
+        data = bytes(base.as_buffer(row * h))
+    finally:
+        Q.CVPixelBufferUnlockBaseAddress(pixels, 1)
+    return Image.frombuffer("RGBX", (w, h), data, "raw", "BGRX", row, 1).convert("RGB")
+
+
 class SCKStreamBackend(SCKBackend):
     """A running ScreenCaptureKit stream. The system pushes a frame whenever
     the screen content changes (at most `fps` a second); `grab` hands out the
@@ -167,13 +186,9 @@ class SCKStreamBackend(SCKBackend):
         pixels = CM.CMSampleBufferGetImageBuffer(sample_buffer)
         if pixels is None:
             return
-        ci = Q.CIImage.imageWithCVPixelBuffer_(pixels)
-        if self._ci is None:
-            self._ci = Q.CIContext.contextWithOptions_(None)
-        cg = self._ci.createCGImage_fromRect_(ci, ci.extent())
-        if cg is None:
+        img = _pixels_to_pil(pixels)  # straight from the frame's own memory: no CoreImage, nothing kept
+        if img is None:
             return
-        img = _cgimage_to_pil(cg)
         with self._lock:
             self._latest = img
             self.frames_delivered += 1
