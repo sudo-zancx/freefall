@@ -17,7 +17,9 @@ from .overlay import Said
 
 _HALT = re.compile(r"(?<!don't )(?<!never )(?<!not )\b(?:stop|cancel)(?: (?:it|that|now|please|doing that))?(?=[\s.,!?]*(?:$|[.,!?]|stop\b))", re.I)
 
-SOON = 0.8  # silence before an answer they wait for, or before work starts
+SOON = 0.8  # silence before an answer they wait for
+GO = 0.2  # silence before an order is started: the recogniser has already heard them stop
+UNSURE = 1.2  # silence before an unfinished-sounding order is judged again (was 3 s)
 PAUSE = 0.8  # the app says a voice has stopped after this much silence (VoiceCall.pause), so that much is over by then
 READING = 1.5  # the words of a voice come within this after it, or it was a noise
 
@@ -182,6 +184,7 @@ class Companion:
 
     # ------------------------------------------------------------------ judgment
     _session = None
+    direct = False  # True: spoken requests go straight to work, unjudged (words for others would be acted on)
 
     def _think(self, typed: bool = False) -> None:
         before = self._mind
@@ -197,6 +200,13 @@ class Companion:
         hush = getattr(getattr(self._session, "brain", None), "hush", None)
         if hush:
             hush()  # working out what they mean comes before reading what is on screen
+        if not typed and not self.working and self.direct:
+            # Spoken, and the speech recogniser has already heard them stop: go straight to the mind
+            # that works, as a typed task does. It sees the screen and answers in words when it was
+            # not an order. Judging first cost a model call, up to 3 s more of silence when unsure,
+            # then 0.8 s before any step.
+            await self._do(False)
+            return
         if typed and not self.working:
             # Typed into Freefall's own box: meant for it, and complete. Whether it is a job or a
             # question, the mind that works answers it with the screen in view, as one model does in
@@ -208,7 +218,7 @@ class Companion:
         try:
             m = await talk.judge(0.0, task, typed)
             if m.kind == WAIT and not m.lost:
-                await self._hush(LONG)  # with the silence known, is it still that?
+                await self._hush(UNSURE)  # with the silence known, is it still that?
                 m = await talk.judge(ears.quiet, task, typed)
         finally:
             busy.cancel()
@@ -231,7 +241,7 @@ class Companion:
             answer = await self._beside(task, m.kind == LOOK)
         elif m.kind == DO:
             if not typed:
-                await self._hush(SOON)
+                await self._hush(GO)  # the recogniser already waited for them to stop
             await self._do(typed)
             return
         else:
