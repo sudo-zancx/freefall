@@ -484,6 +484,9 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
+WARM_WAIT_S = 3.0  # longest a task waits for the model's warm-up before it starts anyway
+
+
 async def _in_front(target: str, wait_s: float = 4.0) -> bool:
     """Whether an app opened by name is the one in front, waiting while it starts
     (a slow app was reported open before it ran). A folder or file counts as soon
@@ -713,8 +716,14 @@ async def _run_async(args, cfg: Config) -> int:
             if told:
                 brain.hints.append("Already done for this task: " + "; ".join(told))
             if ready is not None:
-                ms = await ready
-                out(f"model ready after {ms:.0f} ms" if ms else "model not read ahead")
+                # The warm-up only saves time: a busy server must not hold the task up
+                # (live eval: 99 s waiting for it before the first turn).
+                try:
+                    ms = await asyncio.wait_for(asyncio.shield(ready), WARM_WAIT_S)
+                    out(f"model ready after {ms:.0f} ms" if ms else "model not read ahead")
+                except asyncio.TimeoutError:
+                    ready.cancel()
+                    out(f"model busy: not warmed after {WARM_WAIT_S:.0f} s, starting without it")
         result = await brain.run(task_text)
         args.outcome = result.summary or result.status
         args.pace = executor.pace
