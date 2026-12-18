@@ -967,7 +967,7 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
-            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and await self._moved_on(frame) and not await self._same_page(cmd.args["text"]):
+            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and not (self._opened and not self._acted_unseen) and await self._moved_on(frame) and not await self._same_page(cmd.args["text"]):
                 self.print("  done held: the screen went on changing after the look it rests on")
                 self._wants_look = True
                 self.feedback.append("Since you looked, your last step has taken effect and the window has changed. Look at it as it is now. If it shows what was asked for, write done "
