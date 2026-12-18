@@ -22,6 +22,7 @@ from typing import Any
 from .commands import element_name, element_role, quote
 
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
+PROMPT_ELEMENTS = 60  # what one turn shows the model: every element is read again at each turn (~25 tokens each)
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
@@ -289,7 +290,7 @@ class ElementTable:
             out.append(line)
         return out
 
-    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
+    def lines(self, space: str = "pixels", limit: int = PROMPT_ELEMENTS) -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.
 
         The point is the element's centre in the coordinate space the model
