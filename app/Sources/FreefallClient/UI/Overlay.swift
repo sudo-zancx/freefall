@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
-/// everywhere except over a pill (stop, cancel, now): `OverlayController`
-/// turns mouse events on only while the pointer is over one. Never activates
-/// Freefall. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
-/// user lets the model see Freefall.
+/// everywhere except over the island and the small close buttons:
+/// `OverlayController` turns mouse events on only while the pointer is over
+/// one. Never activates the app. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
+/// user lets the model see the overlay.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
 
@@ -28,9 +28,9 @@ final class OverlayPanel: NSPanel {
     override var ignoresMouseEvents: Bool {
         didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
     }
-    /// Only while the user types to Freefall, or answers it: at any other time
+    /// Only while the user types a task, or answers a review: at any other time
     /// AppKit could hand the keyboard to one of these panels when another closes,
-    /// and Freefall's own typing would land in Freefall.
+    /// and the agent's own typing would land here.
     var takesKeys = false
     override var canBecomeKey: Bool { takesKeys }
     override var canBecomeMain: Bool { false }
@@ -50,7 +50,7 @@ struct ControlFrameKey: PreferenceKey {
 }
 
 /// Everything drawn on one screen: ink and its close buttons, notes, the
-/// click ripple, Freefall's orb with its trail, and the status panel.
+/// agent's pointer, and the island at the top centre.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
     /// Quartz origin of this screen (global points, top-left).
@@ -58,7 +58,8 @@ struct OverlayRootView: View {
     let size: CGSize
     /// Height of the menu bar (and notch) on this screen.
     var topInset: CGFloat = 0
-    @State private var drag: CGSize = .zero
+    /// The camera housing, in this screen's points (top-left origin); nil without a notch.
+    var notch: CGRect?
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
     private var key: String { "\(Int(origin.x)),\(Int(origin.y))" }
@@ -71,33 +72,19 @@ struct OverlayRootView: View {
             Color.clear
             if !model.ink.isEmpty {
                 InkLayer(inks: model.ink, origin: origin, time: pose.time)
-                InkControls(model: model, origin: origin, size: size, time: pose.time, notesTop: topInset + 84)
-            }
-            if let r = model.ripple {
-                let k = min(1, max(0, (pose.time - r.time) / 0.42))
-                ZStack {
-                    Circle().fill(Theme.Palette.orbGlow.opacity(0.25 * (1 - k)))
-                        .frame(width: 26, height: 26).scaleEffect(0.5 + 0.7 * k)
-                    Circle().stroke(Theme.Palette.orbGlow, lineWidth: 2)
-                        .frame(width: 26, height: 26).scaleEffect(0.4 + 1.1 * k)
-                        .opacity(0.8 * (1 - k))
-                }
-                .position(local(r.point))
-                .allowsHitTesting(false)
+                InkControls(model: model, origin: origin, size: size, time: pose.time, notesTop: topInset + 12)
             }
             if model.visible && onThisScreen {
                 if model.pointerShown {
-                    OrbTrail(dots: pose.trail, origin: origin)
-                    BuddyView(state: model.state, pressed: model.ripple.map { pose.time - $0.time < 0.09 } ?? false, time: pose.time)
-                        .position(x: tip.x + pose.shake, y: tip.y)
-                        .transition(.opacity)
+                    let h = BuddyView.hotspot, d = BuddyView.size
+                    BuddyView(state: model.state, pressed: model.ripple.map { pose.time - $0.time < 0.12 } ?? false, time: pose.time)
+                        .position(x: tip.x - h.x + d / 2, y: tip.y - h.y + d / 2)
                     if model.holding {
                         CloseChip(label: "Dismiss pointer") { model.releaseHold() }
-                            .position(x: tip.x - 20, y: tip.y - 20)
-                            .transition(.opacity)
+                            .position(x: tip.x + 24, y: tip.y + 22)  // below right of the arrow
                     }
                 }
-                panel
+                island
             }
         }
         .coordinateSpace(name: "overlay")
@@ -111,69 +98,43 @@ struct OverlayRootView: View {
         .accessibilityHidden(model.confirm == nil && !model.composing)
     }
 
-    private var alignment: Alignment {
-        switch model.dock {
-        case .leading: return .topLeading
-        case .center: return .top
-        case .trailing: return .topTrailing
-        }
+    /// Clicks reach the island only while it shows something.
+    private var islandActive: Bool {
+        model.state != .idle || model.composing || model.confirm != nil || model.bubble != nil || model.inCall
     }
 
-    /// The panel, docked at the top: centre or either corner. Dragging it
-    /// follows the pointer; letting go snaps it to the nearest of the three.
-    private var panel: some View {
-        StatusPanel(model: model, time: model.pose.time)
+    /// Flush with the top edge, centred on the notch (or the screen).
+    private var island: some View {
+        Island(model: model, time: model.pose.time, notch: notch?.size)
             .background(GeometryReader { g in
-                Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                Color.clear.preference(key: PillFrameKey.self, value: islandActive ? g.frame(in: .named("overlay")) : .null)
             })
-            .offset(drag)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 4, coordinateSpace: .named("overlay"))
-                    .onChanged { v in
-                        model.dragging = true
-                        drag = v.translation
-                    }
-                    .onEnded { v in
-                        let x = v.location.x
-                        let dock: BuddyModel.Dock = x < size.width / 3 ? .leading : x > size.width * 2 / 3 ? .trailing : .center
-                        withAnimation(Theme.Motion.buddy) {
-                            model.dock = dock
-                            drag = .zero
-                        }
-                        model.dragging = false
-                    },
-                including: model.composing ? .subviews : .all  // text selection wins while typing
-            )
-            .frame(width: size.width - 2 * Theme.Panel.edgeInset, alignment: alignment)
-            .padding(.horizontal, Theme.Panel.edgeInset)
-            .padding(.top, topInset + 8)
+            .fixedSize()
+            .frame(width: size.width, alignment: .top)
+            .offset(x: (notch?.midX ?? size.width / 2) - size.width / 2)
     }
 }
 
-/// The small X in a drawing's upper-left corner.
+/// The small X by a drawing: a plain black dot with a white X and the same
+/// thin white edge as the pointer, so it reads on any background.
 struct CloseChip: View {
     var label = "Dismiss"
     let action: () -> Void
-    @State private var hover = false
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 7.5, weight: .heavy))
-                .foregroundStyle(hover ? Color.white : Color.primary.opacity(0.75))
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(hover ? Theme.Palette.accent : Color(nsColor: .windowBackgroundColor).opacity(0.94)))
-                .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                .font(.system(size: 7, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(.black))
+                .overlay(Circle().stroke(.white, lineWidth: 1))
                 .contentShape(Circle().inset(by: -4))
         }
         .buttonStyle(.plain)
-        .onHover { hover = $0 }
         .background(GeometryReader { g in
             Color.clear.preference(key: ControlFrameKey.self, value: [g.frame(in: .named("overlay")).insetBy(dx: -4, dy: -4)])
         })
-        .animation(.easeOut(duration: Theme.Duration.micro), value: hover)
         .help(label)
         .accessibilityLabel(label)
     }
@@ -186,7 +147,7 @@ struct InkControls: View {
     let origin: CGPoint
     let size: CGSize
     let time: Double
-    /// Notes start below the status panel, wherever it is docked.
+    /// Notes start just below the menu bar.
     var notesTop: CGFloat = 76
 
     struct Item: Identifiable {
@@ -228,7 +189,7 @@ struct InkControls: View {
                     .opacity(item.opacity)
                     .position(item.point)
             }
-            VStack(alignment: .trailing, spacing: 12) {
+            VStack(alignment: .trailing, spacing: 8) {
                 ForEach(notes) { note in
                     StickyNote(text: note.text ?? "", grown: note.drawn(at: time)) { model.dismissInk(note.id) }
                         .opacity(note.opacity(at: time))
@@ -241,42 +202,50 @@ struct InkControls: View {
     }
 }
 
-/// A note on paper at the right edge, with its X in the upper-left corner.
+/// A plain white note at the right edge: black text, a hairline edge, and a
+/// small grey X inside its top-right corner.
 struct StickyNote: View {
     let text: String
     let grown: Double
     let close: () -> Void
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 13.5, weight: .medium))
-            .foregroundStyle(Theme.Panel.paperInk.opacity(0.88))
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(width: 204, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 13)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.Panel.paper, Theme.Panel.paper.opacity(0.94)], startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.Panel.paperEdge.opacity(0.7), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-                    .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
-            )
-            .overlay(alignment: .topLeading) {
-                CloseChip(label: "Dismiss note", action: close).offset(x: -7, y: -7)
-                    .environment(\.colorScheme, .light)
+        HStack(alignment: .top, spacing: 8) {
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(Color.black)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.45))
+                    .frame(width: 14, height: 14)
+                    .contentShape(Rectangle().inset(by: -4))
             }
-            .offset(x: 18 * (1 - grown))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Note: \(text)")
+            .buttonStyle(.plain)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: ControlFrameKey.self, value: [g.frame(in: .named("overlay")).insetBy(dx: -4, dy: -4)])
+            })
+            .help("Dismiss note")
+            .accessibilityLabel("Dismiss note")
+        }
+        .frame(width: 232)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.black.opacity(0.18), lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Note: \(text)")
     }
 }
 
-/// All ink on one screen, drawn in one canvas. Shapes are clipped to their
-/// `clip` rects (the target app's windows); labels are not, so a label next
-/// to a window edge stays readable.
+/// All ink on one screen, drawn in one canvas with one plain pen
+/// (`Theme.Palette.pointer`), thin and without glow or fill. Shapes are
+/// clipped to their `clip` rects (the target app's windows); labels are not,
+/// so a label next to a window edge stays readable.
 struct InkLayer: View {
     let inks: [BuddyModel.Ink]
     let origin: CGPoint
@@ -288,6 +257,7 @@ struct InkLayer: View {
                 var c = ctx
                 c.opacity = ink.opacity(at: time) * (ink.stroke.isEmpty ? ink.drawn(at: time) : 1)
                 let r = ink.rect.offsetBy(dx: -origin.x, dy: -origin.y)
+                let pen = Theme.Palette.pointer
                 if !ink.stroke.isEmpty {
                     Self.stroke(&c, ink, origin: origin, upTo: ink.drawn(at: time))
                     continue
@@ -300,39 +270,33 @@ struct InkLayer: View {
                 }
                 switch ink.shape {
                 case "circle":
-                    c.stroke(Path(ellipseIn: r), with: .color(ink.color), lineWidth: 3)
+                    c.stroke(Path(ellipseIn: r), with: .color(pen), lineWidth: 2.5)
                 case "highlight":
-                    let p = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 6)
-                    c.fill(p, with: .color(ink.color.opacity(0.14)))
-                    c.stroke(p, with: .color(ink.color), lineWidth: 2.5)
+                    c.stroke(Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 5), with: .color(pen), lineWidth: 2.5)
                 case "arrow":
                     guard let e = ink.end else { continue }
-                    Self.arrow(&c, from: r.origin, to: CGPoint(x: e.x - origin.x, y: e.y - origin.y), color: ink.color)
+                    Self.arrow(&c, from: r.origin, to: CGPoint(x: e.x - origin.x, y: e.y - origin.y), color: pen)
                 case "label":
-                    Self.label(&c, ink.text ?? "", near: r, size: size, color: ink.color)
+                    Self.label(&c, ink.text ?? "", near: r, size: size)
                 case "text":
-                    c.draw(c.resolve(Text(ink.text ?? "").font(Theme.Typography.headline).foregroundColor(ink.color)),
+                    c.draw(c.resolve(Text(ink.text ?? "").font(Theme.Typography.headline).foregroundColor(pen)),
                            at: CGPoint(x: r.midX, y: r.midY))
                 default:  // rect (inspect)
-                    c.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(ink.color),
-                             style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    c.stroke(Path(roundedRect: r, cornerRadius: 5), with: .color(pen),
+                             style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                 }
             }
         }
         .allowsHitTesting(false)
     }
 
-    /// A pen line with a thin light edge, so it reads on any background.
+    /// A plain pen line, drawn up to `u` of its length.
     static func stroke(_ c: inout GraphicsContext, _ ink: BuddyModel.Ink, origin: CGPoint, upTo u: Double) {
         guard u > 0, ink.stroke.count > 1 else { return }
         var p = Path()
         p.addLines(ink.stroke.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) })
-        let part = p.trimmedPath(from: 0, to: u)
-        var glow = c
-        glow.addFilter(.blur(radius: 4))
-        glow.stroke(part, with: .color(ink.color.opacity(0.35)), style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-        c.stroke(part, with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round))
-        c.stroke(part, with: .color(ink.color), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        c.stroke(p.trimmedPath(from: 0, to: u), with: .color(Theme.Palette.pointer),
+                 style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
     }
 
     static func arrow(_ c: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {
@@ -340,7 +304,7 @@ struct InkLayer: View {
         var line = Path()
         line.move(to: a)
         line.addLine(to: CGPoint(x: b.x - cos(angle) * head * 0.6, y: b.y - sin(angle) * head * 0.6))
-        c.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        c.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
         var tip = Path()
         tip.move(to: b)
         tip.addLine(to: CGPoint(x: b.x - cos(angle - .pi / 7) * head, y: b.y - sin(angle - .pi / 7) * head))
@@ -349,22 +313,21 @@ struct InkLayer: View {
         c.fill(tip, with: .color(color))
     }
 
-    /// A bubble below the target (above it near the bottom edge), kept on screen.
-    static func label(_ c: inout GraphicsContext, _ text: String, near r: CGRect, size: CGSize, color: Color) {
+    /// A plain white note below the target (above it near the bottom edge),
+    /// black text, kept on screen.
+    static func label(_ c: inout GraphicsContext, _ text: String, near r: CGRect, size: CGSize) {
         guard !text.isEmpty else { return }
-        let t = c.resolve(Text(text).font(Theme.Typography.headline).foregroundColor(.white))
-        let m = t.measure(in: CGSize(width: 280, height: 60))
-        let w = m.width + 20, h = m.height + 10
+        let t = c.resolve(Text(text).font(.system(size: 13)).foregroundColor(.black))
+        let m = t.measure(in: CGSize(width: 260, height: 60))
+        let w = m.width + 20, h = m.height + 12
         let below = r.maxY + 10 + h < size.height
         let x = min(max(8, r.midX - w / 2), size.width - w - 8)
         let y = below ? r.maxY + 10 : r.minY - 10 - h
         let box = CGRect(x: x, y: y, width: w, height: h)
-        let pill = Path(roundedRect: box, cornerRadius: min(h / 2, 12), style: .continuous)
-        var shadow = c
-        shadow.addFilter(.shadow(color: .black.opacity(0.22), radius: 6, y: 3))
-        shadow.fill(pill, with: .color(color))
-        c.stroke(pill, with: .color(.white.opacity(0.35)), lineWidth: 0.75)
-        c.draw(t, in: box.insetBy(dx: 10, dy: 5))
+        let note = Path(roundedRect: box, cornerRadius: 6, style: .continuous)
+        c.fill(note, with: .color(.white))
+        c.stroke(note, with: .color(.black.opacity(0.18)), lineWidth: 0.5)
+        c.draw(t, in: box.insetBy(dx: 10, dy: 6))
     }
 }
 
@@ -388,16 +351,6 @@ public final class OverlayController {
         #endif
         rebuild()
         model.onComposing = { [weak self] on in self?.takeKeyboard(on) }
-        // `freefall-client overlay` speaks to the brain on stdout: tell it
-        // when the user changes the mode or pace in the panel.
-        if CommandLine.arguments.dropFirst().first == "overlay" {
-            if model.onModeChange == nil {
-                model.onModeChange = { FileHandle.standardOutput.write(Data("mode \($0.rawValue)\n".utf8)) }
-            }
-            if model.onPaceChange == nil {
-                model.onPaceChange = { FileHandle.standardOutput.write(Data("pace \($0.rawValue)\n".utf8)) }
-            }
-        }
         timer?.invalidate()
         let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
         RunLoop.main.add(t, forMode: .common)
@@ -409,8 +362,8 @@ public final class OverlayController {
         }
     }
 
-    /// Typing goes to the panel while its field is open, without activating
-    /// Freefall: the user's app stays the active one and gets its keys back.
+    /// Typing goes to the island while its field is open, without activating
+    /// this app: the user's app stays the active one and gets its keys back.
     func takeKeyboard(_ on: Bool) {
         let here = NSScreen.screens.firstIndex { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? 0
         guard panels.indices.contains(here) else { return }
@@ -471,14 +424,14 @@ public final class OverlayController {
         OwnWindows.setTakingClicks([])
     }
 
-    /// Let the model see Freefall: include the overlay in screen capture.
+    /// Let the model see the overlay: include it in screen capture.
     public func setVisibleToCapture(_ on: Bool) {
         visibleToCapture = on
         panels.forEach { $0.sharingType = on ? .readOnly : .none }
     }
 
-    /// True when the user lets the model see Freefall: then anything on the
-    /// pill can reach the model through a frame.
+    /// True when the user lets the model see the overlay: then anything on the
+    /// island can reach the model through a frame.
     public private(set) var visibleToCapture = false
 
     /// Window numbers to exclude from capture by id (belt and braces).
@@ -494,7 +447,8 @@ public final class OverlayController {
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
             let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size,
-                                                              topInset: max(24, screen.frame.maxY - screen.visibleFrame.maxY)))
+                                                              topInset: max(24, screen.frame.maxY - screen.visibleFrame.maxY),
+                                                              notch: Self.notch(of: screen)))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
@@ -502,16 +456,26 @@ public final class OverlayController {
         }
     }
 
+    /// The camera housing in the screen's own points (top-left origin), from
+    /// the safe area and the two unobscured areas either side of it.
+    static func notch(of screen: NSScreen) -> CGRect? {
+        let h = screen.safeAreaInsets.top
+        guard h > 0, let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea else { return nil }
+        let w = screen.frame.width - l.width - r.width
+        guard w > 0 else { return nil }
+        return CGRect(x: l.width, y: 0, width: w, height: h)
+    }
+
     func step() {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
-        // Clicks pass through except over a pill.
+        // Clicks pass through except over the island.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        // The pill takes clicks once the pointer reaches it, so drive mode
+        // The island takes clicks once the pointer reaches it, so drive mode
         // treats it as a window on top even while the panel lets clicks through.
         OwnWindows.setTakingClicks((pill.map { [$0] } ?? []) + model.controlRects)
-        let overPill = model.dragging || (pill?.contains(pointer) ?? false) || model.controlRects.contains { $0.contains(pointer) }
-        // Return and Esc answer a question on the pill; otherwise the keyboard is never Freefall's.
+        let overPill = (pill?.contains(pointer) ?? false) || model.controlRects.contains { $0.contains(pointer) }
+        // Return and Esc answer a review on the island; otherwise the keyboard is never this app's.
         let keys = model.composing || model.confirm != nil
         if !keys, panels.contains(where: { $0.takesKeys || $0.isKeyWindow }) { giveBack() }
         if keys, model.confirm != nil, !model.composing { for p in panels { p.takesKeys = true } }

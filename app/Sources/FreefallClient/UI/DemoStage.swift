@@ -57,7 +57,7 @@ public final class DemoCard: ObservableObject {
     public init() {}
 }
 
-/// The pointer and the status panel in every state, for review screenshots.
+/// The pointer and the island in every state, for review screenshots.
 public struct BuddySheetView: View {
     public init() {}
 
@@ -77,22 +77,20 @@ public struct BuddySheetView: View {
     public var body: some View {
         VStack(spacing: 22) {
             HStack(spacing: 34) {
-                ForEach([BuddyState.working, .waiting, .error], id: \.self) { s in
-                    BuddyView(state: s).scaleEffect(3).frame(width: 90, height: 90)
-                }
+                BuddyView(state: .working).scaleEffect(3).frame(width: 90, height: 90)
                 BuddyView(state: .working)
                 Image(nsImage: NSCursor.arrow.image)  // the system pointer, for scale
             }
-            LazyVGrid(columns: [GridItem(.fixed(210)), GridItem(.fixed(210)), GridItem(.fixed(210))], spacing: 14) {
-                ForEach(Array(models.enumerated()), id: \.offset) { _, m in StatusPanel(model: m, time: BuddyModel.now) }
+            LazyVGrid(columns: [GridItem(.fixed(430)), GridItem(.fixed(430))], spacing: 14) {
+                ForEach(Array(models.enumerated()), id: \.offset) { _, m in Island(model: m, time: BuddyModel.now) }
             }
             HStack(alignment: .top, spacing: 20) {
-                StatusPanel(model: reply, time: BuddyModel.now)
-                StatusPanel(model: ask, time: BuddyModel.now)
+                Island(model: reply, time: BuddyModel.now)
+                Island(model: ask, time: BuddyModel.now)
             }
         }
         .padding(28)
-        .frame(width: 780)
+        .frame(width: 940)
         .background(Theme.Gradient.altitude)
     }
 }

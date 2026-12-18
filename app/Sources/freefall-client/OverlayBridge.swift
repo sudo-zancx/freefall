@@ -3,7 +3,7 @@ import Carbon
 import FreefallClient
 import SwiftUI
 
-/// `freefall-client overlay`: the pointer and status panel for a brain that
+/// `freefall-client overlay`: the pointer and the island for a brain that
 /// runs without the app (the command line). One JSON object per line on stdin:
 ///
 ///   {"label": "Working", "detail": "Pressing Equals"}   {"fly": [x, y]}
@@ -12,7 +12,8 @@ import SwiftUI
 ///   {"say": "text"}   {"error": "text"}   {"done": true}
 ///
 /// Points are Quartz global points. Writes `stop` on stdout when the user
-/// presses Stop and `answer ID yes|no` to a confirmation.
+/// presses Stop and `answer ID yes|no` to a confirmation. Inbound `mode` and
+/// `pace` fields are accepted and ignored: there are no switches for them.
 /// With --hotkey, Control-Option-Space, Control-Shift-Space (keyboards whose
 /// Alt is not Option) or the menu bar icon opens a text field and what the user
 /// enters comes out as `task ["text"]`. The microphone button starts a call:
@@ -92,7 +93,7 @@ enum OverlayBridge {
     static func apply(_ d: [String: Any], to m: BuddyModel) {
         if let on = d["compose"] as? Bool { m.compose(on) }
         if let on = d["call"] as? Bool { m.call(on) }
-        m.applySettings(d)  // the panel's Act / Guide and pace switches, as Python has them
+        m.applySettings(d)  // `mode` / `pace`: accepted, ignored
         if let label = d["label"] as? String { m.setLabel(label, detail: d["detail"] as? String) }
         if let p = d["fly"] as? [Double], p.count == 2 {
             let to = CGPoint(x: p[0], y: p[1])
@@ -112,8 +113,8 @@ enum OverlayBridge {
     }
 }
 
-/// Freefall's own pointer in the menu bar: a click opens the text field, a
-/// right click offers Quit.
+/// The pointer glyph in the menu bar: a click opens the text field, a right
+/// click offers a call and Quit.
 final class MenuBarIcon: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let onClick: () -> Void
@@ -134,8 +135,8 @@ final class MenuBarIcon: NSObject {
         }
         image.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = "Freefall: click to give it a task"
-        item.button?.setAccessibilityLabel("Freefall")
+        item.button?.toolTip = "Ask anything"
+        item.button?.setAccessibilityLabel("Ask anything")
         item.button?.target = self
         item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -146,7 +147,7 @@ final class MenuBarIcon: NSObject {
             let menu = NSMenu()
             menu.addItem(withTitle: inCall() ? "Hang Up" : "Start a Call", action: #selector(call), keyEquivalent: "").target = self
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Quit Freefall", action: #selector(quit), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "").target = self
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: (item.button?.bounds.height ?? 22) + 4), in: item.button)
         } else {
             DispatchQueue.main.async(execute: onClick)  // after the menu bar has let go of the click

@@ -3,8 +3,7 @@ import Combine
 import QuartzCore
 import SwiftUI
 
-/// State of the companion and everything around it (label pill, bubble,
-/// confirmation pill, ink). Positions are Quartz global points. Advanced at
+/// State of the island at the top of the screen, the pointer and the ink. Positions are Quartz global points. Advanced at
 /// 60 Hz by `OverlayController`; views read `pose` and the published fields.
 public final class BuddyModel: ObservableObject {
     public struct Pose: Equatable {
@@ -12,16 +11,8 @@ public final class BuddyModel: ObservableObject {
         public var tilt: Double = 0
         public var scale: Double = 1
         public var breath: Double = 0  // 0...1
-        public var trail: [TrailDot] = []
         public var shake: CGFloat = 0
         public var time: Double = 0
-    }
-
-    public struct TrailDot: Equatable, Identifiable {
-        public var id: Int
-        public var point: CGPoint
-        public var size: CGFloat
-        public var alpha: Double
     }
 
     public struct Bubble: Equatable {
@@ -105,54 +96,10 @@ public final class BuddyModel: ObservableObject {
     /// How long Guide ink and points stay up (seconds), fading at the end.
     public static let guideInkSeconds = 6.0
 
-    /// Act: Freefall clicks and types. Guide: it only points and draws.
-    public enum Mode: String, CaseIterable, Sendable {
-        case act, guide
-        public var title: String { self == .act ? "Act" : "Guide" }
-        public var symbol: String { self == .act ? "cursorarrow.click.2" : "hand.point.up.left" }
-    }
+    /// The brain may still send `{"mode": ...}` or `{"pace": ...}`; there is
+    /// no switch for either any more, so they are accepted and ignored.
+    public func applySettings(_ d: [String: Any]) {}
 
-    /// How quickly it moves between steps.
-    public enum Pace: String, CaseIterable, Sendable {
-        case deliberate, balanced, fast
-        public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    }
-
-    /// Where the panel sits along the top of the screen.
-    public enum Dock: String, CaseIterable, Sendable { case leading, center, trailing }
-
-    @Published public private(set) var mode: Mode = .act
-    @Published public private(set) var pace: Pace = .balanced
-    /// The user changed the mode or pace in the panel (not when the brain reports it).
-    public var onModeChange: ((Mode) -> Void)?
-    public var onPaceChange: ((Pace) -> Void)?
-
-    public func setMode(_ m: Mode, fromUser: Bool = false) {
-        guard m != mode else { return }
-        mode = m
-        if fromUser { onModeChange?(m) }
-    }
-
-    public func setPace(_ p: Pace, fromUser: Bool = false) {
-        guard p != pace else { return }
-        pace = p
-        if fromUser { onPaceChange?(p) }
-    }
-
-    /// Optional inbound fields that show the brain's current settings:
-    /// `{"mode": "act"|"guide"}` and `{"pace": "deliberate"|"balanced"|"fast"}`.
-    public func applySettings(_ d: [String: Any]) {
-        if let m = (d["mode"] as? String).flatMap(Mode.init(rawValue:)) { setMode(m) }
-        if let p = (d["pace"] as? String).flatMap(Pace.init(rawValue:)) { setPace(p) }
-    }
-
-    /// The panel is folded into a small orb (its X). A question unfolds it.
-    @Published public var minimised = false
-    @Published public var dock: Dock = Dock(rawValue: UserDefaults.standard.string(forKey: "FreefallPanelDock") ?? "") ?? .center {
-        didSet { UserDefaults.standard.set(dock.rawValue, forKey: "FreefallPanelDock") }
-    }
-    /// The user is dragging the panel: it keeps the mouse until they let go.
-    public var dragging = false
     /// Close buttons on screen (global points), so clicks reach them.
     public var controlRects: [CGRect] { controlsByScreen.values.flatMap { $0 } }
     private var controlsByScreen: [String: [CGRect]] = [:]
@@ -173,7 +120,6 @@ public final class BuddyModel: ObservableObject {
     /// Snapshots: put the orb somewhere without a flight.
     func place(_ p: CGPoint) {
         pose.tip = p
-        recent.removeAll()
     }
     #endif
 
@@ -198,7 +144,7 @@ public final class BuddyModel: ObservableObject {
         didSet {}
     }
 
-    /// Off: the pointer is Freefall's own. It stays where it last acted and
+    /// Off: the pointer is the agent's own. It stays where it last acted and
     /// never trails the user's.
     public var followPointer = false
     /// The panel's text field is open; `draft` is what is in it.
@@ -217,7 +163,7 @@ public final class BuddyModel: ObservableObject {
     }
     /// Keyboard focus for the panel, set by the overlay that owns the windows.
     var onComposing: ((Bool) -> Void)?
-    /// The text field opened or closed (for the brain: while it is open the user is typing to Freefall).
+    /// The text field opened or closed (for the brain: while it is open the user is typing a task).
     public var onComposeChange: ((Bool) -> Void)?
 
     /// Open or close the text field, on the screen the user's pointer is on.
@@ -254,9 +200,6 @@ public final class BuddyModel: ObservableObject {
     var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
-    /// Where the tip has been lately (global points, time): the fading trail.
-    var recent: [(point: CGPoint, time: Double)] = []
-    var trailSerial = 0
 
     public init() {
         let p = Displays.pointer
@@ -287,7 +230,7 @@ public final class BuddyModel: ObservableObject {
         if self.detail != detail { self.detail = detail }
         if changed {
             lastStateChange = Self.now
-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
+            Announcer.shared.announce(labelText.isEmpty ? "Idle" : labelText)
         }
         // What the user said has been understood once work starts.
         if bubble?.style == .transcript, s != .listening, s != .thinking { bubble = nil }
@@ -310,9 +253,8 @@ public final class BuddyModel: ObservableObject {
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
-        minimised = false  // a question is never folded away
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce("Allow: \(summary)? \(Int(countdown)) seconds", high: true)
     }
 
     public func answerConfirm(_ approved: Bool) {
@@ -478,48 +420,16 @@ public final class BuddyModel: ObservableObject {
             landing.removeAll { $0.0 <= t }
             due.forEach { $0.1() }
         }
-        // idle breathing 2 s after the last state change
-        if !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
-            p.breath = (1 - cos(2 * .pi * (t - lastStateChange - 2) / Theme.Buddy.breathPeriod)) / 2
-        } else {
-            p.breath = 0
-        }
-        // error shake: 3 cycles, 6 pt, 0.4 s
-        if let e = errorStart, t - e < 0.4, !Theme.Motion.reduce {
-            p.shake = 6 * sin((t - e) / 0.4 * 3 * 2 * .pi) * (1 - (t - e) / 0.4)
-        } else {
-            p.shake = 0
-        }
-        p.trail = trail(after: p.tip, at: t)
+        p.breath = 0
+        p.shake = 0
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
-        if let r = ripple, t - r.time > 0.6 { ripple = nil }
+        if let r = ripple, t - r.time > 0.3 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
-    }
-
-    /// The last fifth of a second of the tip's path, oldest first, fading with age.
-    /// Jumps (Reduce Motion, a new screen) leave no streak.
-    func trail(after tip: CGPoint, at t: Double) -> [TrailDot] {
-        let life = 0.2
-        if Theme.Motion.reduce { recent.removeAll(); return [] }
-        if let last = recent.last {
-            let d = hypot(tip.x - last.point.x, tip.y - last.point.y)
-            if d > 900 { recent.removeAll() }
-            if d > 0.5 || recent.isEmpty { recent.append((tip, t)) }
-        } else {
-            recent.append((tip, t))
-        }
-        recent.removeAll { t - $0.time > life }
-        guard recent.count > 1 else { return [] }
-        return recent.map { r in
-            trailSerial &+= 1
-            let k = max(0, 1 - (t - r.time) / life)
-            return TrailDot(id: trailSerial, point: r.point, size: CGFloat(2 + 5 * k), alpha: k * k)
-        }
     }
 }
 
