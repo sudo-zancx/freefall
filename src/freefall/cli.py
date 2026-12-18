@@ -911,7 +911,7 @@ async def _companion(args, cfg: Config) -> int:
         print("the companion needs a local OpenAI-compatible model with screen_input = \"video\"")
         overlay.close()
         return 2
-    provider.video_history = 24  # long tasks: start over rarely; old screens are compacted away meanwhile
+    provider.video_history = 8  # long tasks: start over rarely; old screens are compacted away meanwhile
 
     async def fresh() -> float | None:
         """A clean conversation whose opening the server has read."""

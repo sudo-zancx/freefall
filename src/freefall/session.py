@@ -18,7 +18,7 @@ from .act.shell import OwnShells
 from .brain.loop import STILL, RunResult, timing_table
 
 PATIENCE_S = 90.0  # how long a safety look may take on a busy model before keywords decide
-FORGET_TOKENS = 30_000  # a conversation longer than this starts over before the next request
+FORGET_TOKENS = 7_000  # a conversation longer than this starts over before the next request
 CALL_HINT = ("You are on a call: the user speaks and their words reach you as text, "
              "sometimes misheard: a word that makes no sense here is one that sounds like it (\"quit the fine dog\" is \"quit the Finder\"). "
              "After (or: ...) stands what else a short one may have been: take the one that makes sense with what is on screen and what they said before. "
