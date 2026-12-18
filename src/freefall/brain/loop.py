@@ -1088,6 +1088,11 @@ class Brain:
             self.feedback.append("Not typed yet: you were writing this from memory, which ends long before today, and there may be something newer. Look it up first (open \"web: ...\"), "
                                  "note what it says, then come back here and write it as it is now.")
             return
+        if cmd.verb == "open" and re.fullmatch(r"[^/~:]+\.\w{1,5}", name := cmd.args.get("text", "").strip()):
+            # A file named without its folder: the request names where it is.
+            whole = [x for x in re.findall(r"[~/][^\s\"']+", self.task) if x.rstrip(".,;").endswith("/" + name)]
+            if whole:
+                cmd.args["text"] = whole[0].rstrip(".,;")
         res = await self.executor.execute(cmd, frame) if self._still_true(cmd, frame) else None
         if res is None or self._outdated:
             self._outdated_raw = cmd.raw
