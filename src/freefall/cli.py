@@ -498,6 +498,12 @@ async def _in_front(target: str, wait_s: float = 4.0) -> bool:
     loop = asyncio.get_running_loop()
     end = loop.time() + wait_s
     while True:
+        try:  # NSWorkspace only takes in a new front app while the run loop runs
+            from Foundation import NSDate, NSRunLoop
+
+            NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.02))
+        except Exception:
+            pass
         app = NSWorkspace.sharedWorkspace().frontmostApplication()
         name = (app.localizedName() or "").casefold() if app is not None else ""
         if name == want or want in name:

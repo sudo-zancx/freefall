@@ -21,11 +21,24 @@ MAX_DEPTH = 12
 MAX_NODES = 4000
 
 
+def _fresh() -> None:
+    """Let AppKit take in what changed: NSWorkspace's app list and front app only update while
+    the process's run loop runs, and a long eval run never runs it (it reported the app that
+    was in front when the run began)."""
+    try:
+        from Foundation import NSDate, NSRunLoop
+
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.05))
+    except Exception:
+        pass
+
+
 def _apps(name: str) -> list:
     try:
         from AppKit import NSWorkspace
     except Exception:
         return []
+    _fresh()
     bid = BUNDLE_IDS.get(name)
     out = []
     for app in NSWorkspace.sharedWorkspace().runningApplications():
@@ -46,6 +59,7 @@ def frontmost() -> str:
     try:
         from AppKit import NSWorkspace
 
+        _fresh()
         app = NSWorkspace.sharedWorkspace().frontmostApplication()
         return str(app.localizedName()) if app is not None else ""
     except Exception:
