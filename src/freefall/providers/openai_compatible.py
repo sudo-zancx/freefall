@@ -36,6 +36,8 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     }
 
 
+# What a read-ahead picture is answered with in the conversation (see `observe`).
+ACK = "ok"
 STOP = ("<tool_call>", "<function")
 
 
@@ -103,10 +105,14 @@ class OpenAICompatibleProvider:
         self._turns: list[dict] = []
         self._base: list[dict] = []  # the opening every conversation shares once `warm` has run
         self._last_seq = 0
-        # Clips read into the server's cache ahead of the next turn (`observe`).
-        # They open that turn's message, so the turn itself adds only text.
-        self.observe_max = 3  # clips one turn may open with
-        self._pending: list[dict] = []
+        # Pictures read into the server's cache ahead of the next turn (`observe`).
+        # Each is a finished message of its own, answered with ACK, so the turn
+        # that follows extends that request exactly and the server reuses all of it.
+        # (Obsidian 0.9 and Basalt reuse a cache only from the exact end of an
+        # earlier request: a picture opening the next message was read again,
+        # 1.86 s to the first word, against 0.16 s this way.)
+        self.observe_max = 3  # read-aheads one turn may build on
+        self._pending: list[list[dict]] = []  # the content of each read-ahead message
         self._pending_seq = 0
         self._pending_frame: Frame | None = None  # what the last of them shows
         self._observing: asyncio.Future | None = None
@@ -198,11 +204,18 @@ class OpenAICompatibleProvider:
         url = f"data:{clips.MIME};base64," + base64.b64encode(data).decode("ascii")
         return {"type": "video_url", "video_url": {"url": url}, "fps": self.video_fps, "max_frames": self.video_frames}
 
-    def _base_payload(self, user: dict, max_tokens: int, stream: bool) -> dict:
+    def _ahead_messages(self) -> list[dict]:
+        """The read-aheads as the conversation holds them: each picture, then ACK."""
+        out: list[dict] = []
+        for content in self._pending:
+            out += [{"role": "user", "content": content}, {"role": "assistant", "content": ACK}]
+        return out
+
+    def _base_payload(self, user: dict, max_tokens: int, stream: bool, before: list[dict] | None = None) -> dict:
         system = [{"role": "system", "content": self._system}] if self._system else []
         payload = {
             "model": self.model,
-            "messages": system + self._turns + [user],
+            "messages": system + self._turns + (before or []) + [user],
             "stream": stream,
             "max_tokens": max_tokens,
             "temperature": 0.2,
@@ -225,7 +238,7 @@ class OpenAICompatibleProvider:
         if self._system is None or self._streaming or self._observing is not None:
             return False
         parts = [{"type": "text", "text": text}] + ([self._screen_part(screen)] if screen else [])
-        payload = self._base_payload({"role": "user", "content": self._pending + parts}, 1, stream=False)
+        payload = self._base_payload({"role": "user", "content": parts}, 1, stream=False, before=self._ahead_messages())
         done = asyncio.get_running_loop().create_future()
         self._observing = done
         started = time.monotonic()
@@ -235,7 +248,7 @@ class OpenAICompatibleProvider:
         finally:
             self._observing = None
             done.set_result(None)
-        self._pending += parts
+        self._pending.append(parts)
         if screen:
             self._pending_seq = screen[-1].seq
             self._pending_frame = screen[-1]
@@ -280,14 +293,14 @@ class OpenAICompatibleProvider:
         if not screen or screen[-1].seq <= self._pending_seq or len(self._pending) >= self.observe_max:
             return False
         part = self._screen_part(screen)
-        payload = self._base_payload({"role": "user", "content": self._pending + [part]}, 1, stream=False)
+        payload = self._base_payload({"role": "user", "content": [part]}, 1, stream=False, before=self._ahead_messages())
         done = asyncio.get_running_loop().create_future()
         self._observing = done
         started = time.monotonic()
         try:
             if not await self._read(payload):
                 return False  # reading ahead is best effort; the turn reads the clip itself
-            self._pending.append(part)
+            self._pending.append([part])
             self._pending_seq = screen[-1].seq
             self._pending_frame = screen[-1]
             self.observed += 1
@@ -297,37 +310,36 @@ class OpenAICompatibleProvider:
             self._observing = None
             done.set_result(None)
 
-    def _video_request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, dict, int]:
-        """The request for one video turn, the user message to remember if it
-        succeeds, and the newest frame seq it covers."""
+    def _video_request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, list[dict], int]:
+        """The request for one video turn, the messages to remember if it
+        succeeds (the read-aheads it built on, then its own), and the newest
+        frame seq it covers."""
         system = "\n\n".join(m.content for m in messages if m.role == "system")
         text = "\n\n".join(m.content for m in messages if m.role == "user")
-        if system != self._system or len(self._turns) >= 2 * self.video_history:
+        turns = sum(1 for m in self._turns if m.get("role") == "assistant" and m.get("content") != ACK)
+        if system != self._system or turns >= self.video_history:
             # Dropping only the oldest turns would shift every later one and
             # make the server re-read them all; starting over re-reads one clip.
             self.reset_session()
             self._system = system
         screen = [f for f in images if f.seq > 0]  # what was on screen at each sample time
         extras = [f for f in images if f.seq <= 0]  # crops the brain attached
-        ahead = list(self._pending)  # clips `observe` already had the server read
+        ahead = self._ahead_messages()  # pictures `observe` already had the server read
         # What was read ahead still shows the screen unless something changed since, be it one word.
         known = bool(ahead) and bool(screen) and (screen[-1].seq <= self._pending_seq or self._pending_frame is not None and not any(
             f.seq > self._pending_seq and f.changed for f in screen) and not clips.moved_on(self._pending_frame, screen[-1]))
         fresh = [] if not screen or known else [self._screen_part(screen)]
         image_parts = [{"type": "image_url", "image_url": {"url": f.data_url()}} for f in extras]
         text_part = [{"type": "text", "text": text}] if text else []
-        if ahead:
-            # The message must open exactly as it was read ahead, so the text follows the clips.
-            parts = ahead + fresh + image_parts + text_part
-        else:
-            # Nothing read ahead: text first and the clip last, because text
-            # after an unread clip costs the server one more read pass
-            # (Basalt 0.7.3: about 950 ms against 1,400 ms for 811 tokens).
-            parts = text_part + image_parts + fresh
-        self.read_ahead_used = len(ahead)
+        # Text first and an unread clip last, because text after an unread clip
+        # costs the server one more read pass (Basalt 0.7.3: about 950 ms
+        # against 1,400 ms for 811 tokens). What was read ahead comes before,
+        # as the messages the server already holds.
+        parts = text_part + image_parts + fresh
+        self.read_ahead_used = len(self._pending)
         user = {"role": "user", "content": parts}
-        payload = self._base_payload(user, max_tokens, stream=True)
-        return payload, user, screen[-1].seq if screen else self._last_seq
+        payload = self._base_payload(user, max_tokens, stream=True, before=ahead)
+        return payload, ahead + [user], screen[-1].seq if screen else self._last_seq
 
     def headers(self, aside: bool = False) -> dict[str, str]:
         h = {"content-type": "application/json"}
@@ -343,7 +355,7 @@ class OpenAICompatibleProvider:
     def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
         return build_payload(self.model, messages, images, max_tokens)
 
-    def _request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, dict | None, int]:
+    def _request(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> tuple[dict, list[dict] | None, int]:
         if self.screen_input == "video" and (any(f.seq > 0 for f in images) or (not images and (self._turns or any(m.role == "system" for m in messages)))):
             # No screen frames inside a running session: a text-only turn (the
             # brain read the app's controls instead of its pixels).
@@ -408,7 +420,7 @@ class OpenAICompatibleProvider:
             self._streaming = False
             said = clean_reply("".join(reply))
             if video_turn is not None and said and not self.timing.cut:
-                self._turns += [video_turn, {"role": "assistant", "content": said}]
+                self._turns += video_turn + [{"role": "assistant", "content": said}]
                 self._last_seq = max(self._last_seq, video_seq)
                 self._pending = []
                 self._pending_seq = max(self._pending_seq, video_seq)

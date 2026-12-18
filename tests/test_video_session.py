@@ -248,10 +248,10 @@ def test_a_clip_read_ahead_opens_the_next_turn_unchanged(live):
     assert kinds(first) == ["text", "video_url"]  # nothing read ahead: text first, clip last
     assert read["stream"] is False and read["max_tokens"] == 1 and kinds(read) == ["video_url"]
     assert read["messages"][:-1] == first["messages"] + [{"role": "assistant", "content": "click 1 2\n"}]
-    # The turn opens with the very clip the server already read; only text is new.
-    assert kinds(second) == ["video_url", "text"]
-    assert second["messages"][-1]["content"][0] == read["messages"][-1]["content"][0]
-    assert second["messages"][:-1] == read["messages"][:-1]
+    # The turn extends the very request the server already read, so it reuses all of it:
+    # the read clip stays a message of its own, answered "ok", and only text is new.
+    assert kinds(second) == ["text"]
+    assert second["messages"][:-1] == read["messages"] + [{"role": "assistant", "content": "ok"}]
     assert p.read_ahead_used == 1 and p.observed == 1 and p._pending == []
 
 
@@ -267,9 +267,12 @@ def test_a_change_after_the_read_ahead_adds_a_clip_and_reads_are_capped(live):
 
     asyncio.run(go())
     reads = [b for b in seen if not b["stream"]]
-    assert [kinds(b) for b in reads] == [["image_url"], ["image_url"] * 2, ["image_url"] * 3]
-    assert reads[2]["messages"][-1]["content"][:2] == reads[1]["messages"][-1]["content"]  # each read extends the last
-    assert kinds(seen[-1]) == ["image_url"] * 3 + ["video_url", "text"]  # three read ahead, one for the change since
+    ok = {"role": "assistant", "content": "ok"}
+    assert [kinds(b) for b in reads] == [["image_url"]] * 3
+    assert reads[1]["messages"][:-1] == reads[0]["messages"] + [ok]  # each read extends the last exactly
+    assert reads[2]["messages"][:-1] == reads[1]["messages"] + [ok]
+    assert seen[-1]["messages"][:-1] == reads[2]["messages"] + [ok]
+    assert kinds(seen[-1]) == ["text", "video_url"]  # three read ahead, one clip for the change since
 
 
 def test_a_failed_read_ahead_costs_nothing(live):
@@ -683,7 +686,7 @@ def test_a_change_between_two_samples_is_not_missed(live):
         [c async for c in p.stream([Message("system", "sys"), Message("user", "two")], images=[other])]
 
     asyncio.run(go())
-    assert kinds(seen[-1]) == ["image_url", "image_url", "text"]
+    assert kinds(seen[-1]) == ["text", "image_url"]  # the change is sent; the read-ahead stays before it
 
 
 def test_done_is_checked_once_against_what_the_last_action_led_to(monkeypatch):

@@ -213,11 +213,11 @@ def test_a_picture_read_ahead_is_replaced_when_a_word_changed_since():
     p._system = "sys"
     old, now = pic(1, (85, 92)), pic(3, (85, 160))
     now.changed = False
-    p._pending, p._pending_seq, p._pending_glimpse = [p._screen_part([old])], 1, glimpse_of(old)
+    p._pending, p._pending_seq, p._pending_glimpse = [[p._screen_part([old])]], 1, glimpse_of(old)
     from freefall.providers.base import Message
 
-    _, user, _ = p._video_request([Message("system", "sys"), Message("user", "go")], [now] * 4, 10)
-    assert sum(x["type"] == "image_url" for x in user["content"]) == 2
+    _, remember, _ = p._video_request([Message("system", "sys"), Message("user", "go")], [now] * 4, 10)
+    assert sum(x["type"] == "image_url" for x in remember[-1]["content"]) == 1  # the new picture is sent too
 
 
 # -------------------------------------------------- 5. the user comes first
