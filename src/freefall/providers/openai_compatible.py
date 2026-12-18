@@ -465,7 +465,7 @@ SLOW_LOOK_S = 8.0  # a look whose first word took longer than this switches to o
 
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
     key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
-    return OpenAICompatibleProvider(
+    p = OpenAICompatibleProvider(
         model,
         config.api_key(key_vendor),
         config.base_url(vendor),
@@ -476,3 +476,5 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         reasoning_effort=getattr(config, "reasoning_effort", ""),
         turn_body=getattr(config, "turn_body", None),
     )
+    p.still_only = bool(getattr(config, "stills", False))  # one picture per look: a fraction of a clip's tokens
+    return p
