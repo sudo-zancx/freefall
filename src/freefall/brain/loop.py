@@ -322,6 +322,7 @@ class Brain:
         self._pages: tuple[list[str], int] = ([], 0)  # the page text being read, and how far
         self._tried: dict = {}  # (reply, what the window showed) -> how often
         self._held_done: str | None = None
+        self._done_holds: dict[str, int] = {}  # how often each answer was held back
         self._backs = self._no_gain = self._back_turn = 0
         self._thoughts: list[str] = []
         self._looks = 0
@@ -829,6 +830,13 @@ class Brain:
             self.feedback.append("You wrote done, but a step before it failed or was refused. See the view and do what is missing.")
         elif cmd.verb == "done" and self.order is False:
             self._done_summary = cmd.args["text"] or " ".join(self.said[-1:]) or "done"  # a word in a conversation claims nothing
+        elif cmd.verb == "done" and not self._acted_unseen and self._done_holds.get(cmd.args["text"].strip().casefold(), 0) >= 2:
+            # Held twice and written the same a third time: more holds only cost turns
+            # (sim runs: right answers ending as "I kept repeating").
+            self._claimed = True
+            self.print("  done stands: the same answer, held twice already")
+            self._done_summary = cmd.args["text"] or "done"
+            self._answers.append(cmd.args["text"])
         elif cmd.verb == "done":
             self._claimed = True
             again = self._held_done is not None and self._held_done == cmd.args["text"]
@@ -856,6 +864,7 @@ class Brain:
                 self.print("  done held: it says nothing")
                 self.feedback.append("You wrote done without words. Look at the window and write done with what it shows: the answer, or what you did.")
             elif (left := [x for x, ok in self.plan if not ok]) and not again:
+                self._reviewed = True  # going over the open steps is the look over the job
                 self.print(f"  done held: {len(left)} step(s) of the plan open")
                 self.feedback.append("You wrote done, but your plan still has open: " + "; ".join(left[:6])
                                      + ". Do them, or tick what is done already; if one cannot be done, say so in done.")
@@ -886,6 +895,9 @@ class Brain:
             else:
                 self._done_summary = cmd.args["text"] or "done"
                 self._answers.append(cmd.args["text"])
+            if self._done_summary is None:
+                key = cmd.args["text"].strip().casefold()
+                self._done_holds[key] = self._done_holds.get(key, 0) + 1
 
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
@@ -1562,7 +1574,10 @@ class Brain:
                 if item is None:
                     return
                 if isinstance(item, Rejected):
-                    self._batch_failed = True
+                    # A thought, note or plan line that does not parse changes nothing on screen,
+                    # so it holds back nothing (a think over several lines held a right done).
+                    if not re.match(r"\s*(think|note|plan|tick|say)\b", item.raw, re.I):
+                        self._batch_failed = True
                     continue
                 cmd, timing, assessment = item
                 if self._outdated and cmd.verb != "release":
@@ -1985,11 +2000,14 @@ class Brain:
             return
         self._batch_failed = self._wants_look = True
         title = getattr(table, "title", "") or ""
+        changed = acted and (getattr(self.ring, "last_changed_t", None) or 0) > start
         self.print(f"  expect not seen after {ms:.0f} ms: {text[:60]}")
         self.confirmed.append(f"expect {quote(text)} (not seen)")
         self.feedback.append(f"You expected {quote(text)}, but {'after ' + format(ms / 1000, '.1f') + ' s ' if acted else ''}the window does not show it: "
                              f"{focus or 'the front app'}{', titled ' + quote(title) if title else ''}. The steps after it did not run. "
-                             "Look at what is there: did a step miss, is it still loading, or does it say it in other words?")
+                             "Look at what is there: did a step miss, is it still loading, or does it say it in other words?"
+                             + (" The window did change after your step, so it most likely ran: do not do it again (a form sent twice is sent twice) "
+                                "unless what is there shows it had no effect." if changed else ""))
 
     async def _same_page(self, claim: str) -> bool:
         """A web page that went on changing after the look (pictures, boxes loading) is still the

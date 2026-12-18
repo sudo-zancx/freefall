@@ -721,3 +721,20 @@ def test_in_a_conversation_nothing_on_the_mac_moves(live):
     result = asyncio.run(brain.run("I might have a coffee"))
     assert result.status == "done" and "enjoy" in result.summary, result
     assert not any(x.startswith("press") and x.endswith("(ok)") for x in brain.confirmed), brain.confirmed
+
+
+def test_a_thought_over_two_lines_holds_back_nothing(live):
+    _seen, state = live
+    state["replies"] = ['think "the answer is\nThursday"\ndone "Tomorrow is Thursday."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=4, text_turns=True, early_done_threshold=None, verify_done=False)
+    result = asyncio.run(brain.run("what day is it tomorrow"))
+    assert result.status == "done" and result.turns == 1 and "Thursday" in result.summary, result
+
+
+def test_open_plan_steps_are_the_look_over_the_job_not_one_more_turn(live):
+    _seen, state = live
+    state["replies"] = ['plan "a; b; c"\npress a\n', 'done "All written."\n', 'done "All written."\n', 'done "All written."\n']
+    brain, _backend, _ = brain_on(video_provider(), max_turns=8, text_turns=True, done_needs_look=True, early_done_threshold=None, verify_done=False)
+    brain.cfg.dry_run = False
+    result = asyncio.run(brain.run("write it all"))
+    assert result.status == "done" and result.turns == 3 and result.summary == "All written.", result
