@@ -108,6 +108,19 @@ REPLACED = re.compile(r"\b(?:replace|change|swap|turn)\s+(?:every|all|each)?\s*(
 REPLACED_NOW = re.compile(r"\b(?:every|all|each)\s+[\"'\u201c]?(\w+?)s?[\"'\u201d]?\s+(?:is|are)\s+now\s+[\"'\u201c]?(\w+)", re.I)
 
 
+ASKS_VALUE = re.compile(r"\b(?:what|which)(?:'s|\s+is|\s+was)?\s+(?:the\s+)?(?:\w+\s+)?(?:version|year|number|date|price|population|percentage|total|result|temperature)\b|\bhow\s+(?:many|much|old|tall|long|far)\b|\bwork\s+out\b|\bwhen\s+was\b", re.I)
+NUMBER_WORDS = re.compile(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|hundred|thousand|million|billion|none|no)\b", re.I)
+
+
+def value_missing(claim: str, task: str) -> str:
+    """A question that asks for a value (a number, a version, a year) answered without one:
+    "macOS version shown in About" points at the answer instead of giving it."""
+    if not ASKS_VALUE.search(task) or re.search(r"\d", claim) or NUMBER_WORDS.search(claim) or NOT_DONE.search(claim):
+        return ""
+    return ("the request asks for a value (a number, a version, a year), and the answer gives none. "
+            "Read the value off the screen and write it in the answer itself.")
+
+
 def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
     """What the window in front, as the app's accessibility tells it, says against a claim to be
     done with files: a document still unsaved or saved as another file, a renamed or moved file
@@ -2138,7 +2151,9 @@ class Brain:
         """`claim_problem` on the window as it is now, once the last step has had time to show."""
         if self.cfg.dry_run or not self.cfg.text_turns or self.cfg.guide or self.order is False or self.elements is None or self._claim_holds > CLAIM_HOLDS:
             return ""
-        if not FILE_NAME.search(claim) and not re.search(r"\b(sav|mov|renam|folder|files?\b)", claim, re.I):
+        if why := value_missing(claim, self.task):
+            return why
+        if not FILE_NAME.search(claim) and not re.search(r"\b(sav|mov|renam|folder|files?\b)", claim, re.I) and not REPLACED.search(self.task):
             return ""  # says nothing about files
         acted = self._last_dispatch_t
         while acted is not None and self.clock.now() - acted < OUTCOME_S and not self._spoke and not self.killswitch.stopped:

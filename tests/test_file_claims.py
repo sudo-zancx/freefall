@@ -205,3 +205,14 @@ def test_a_replace_that_left_the_old_word_is_not_done():
     done = N(title="story.txt", document="/tmp/x/story.txt", edited=False,
              elements={1: {"role": "AXTextArea", "value": text.replace("cat", "dog")}})
     assert claim_problem("every cat is now dog and the file is saved", "Open /tmp/x/story.txt in TextEdit, replace every cat with dog, and save it.", done, "TextEdit") == ""
+
+
+def test_an_answer_that_points_at_the_value_instead_of_giving_it_is_held():
+    from freefall.brain.loop import value_missing
+
+    task = "Open System Settings and tell me which macOS version this Mac runs."
+    assert "gives none" in value_missing("macOS version shown in About", task)
+    assert value_missing("This Mac runs macOS 26.3.", task) == ""
+    assert value_missing("12 times 7 is 84.", "open Calculator and work out 12 times 7") == ""
+    assert value_missing("Opened Safari.", "open Safari") == ""  # no value asked for
+    assert value_missing("There are none.", "how many files are in the folder?") == ""
