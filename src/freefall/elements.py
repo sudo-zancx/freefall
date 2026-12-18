@@ -47,6 +47,19 @@ def _int(v: Any) -> int | None:
     return v if type(v) is int and -(2**31) <= v < 2**31 else None
 
 
+def shown_value(value: str, role: str = "") -> str:
+    """A control's value as the prompt quotes it. A long one says that it goes on: cut off
+    without a word, the start of a text reads as all of it ("Water t"). A text area keeps
+    its end too, which is where more gets added."""
+    if len(value) <= PROMPT_VALUE_CHARS:
+        return quote(value)
+    if role == "AXTextArea":
+        if len(value) <= MAX_TEXT:
+            return quote(value)
+        return f"{quote(value[:PROMPT_VALUE_CHARS])} ... {quote(value[-PROMPT_TEXT_CHARS:])} (the text goes on between; it ends as shown)"
+    return quote(value[:PROMPT_VALUE_CHARS]) + " (goes on)"
+
+
 @dataclass
 class ElementTable:
     table: str  # the client's id for this table; element commands carry it back
@@ -64,6 +77,8 @@ class ElementTable:
     page: str = ""  # all the text of the web page in the window
     lists: list[tuple[str, int]] = field(default_factory=list)  # long lists: name, rows in all
     keyboard: tuple[str, str] | None = None  # the one-line field typing goes to: its name and what it holds
+    document: str = ""  # the file the front window shows, as a path ("" when it shows none or it is not known)
+    edited: bool | None = None  # that document has changes not yet saved; None: not known (no document, or the app does not say)
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -266,7 +281,7 @@ class ElementTable:
                 line = f"#{n} {role}" + (f" {quote(name[:PROMPT_TEXT_CHARS])}" if name else "") + f" @{cx},{cy}"
             value = el.get("value")
             if value and value != name:
-                line += " = " + quote(value[:PROMPT_VALUE_CHARS])
+                line += " = " + shown_value(value, el.get("role", ""))
             if el.get("enabled") is False:
                 line += " (disabled)"
             if el.get("off"):
@@ -291,7 +306,7 @@ class ElementTable:
                 line += " " + quote(name[:PROMPT_VALUE_CHARS])
             value = el.get("value")
             if value and value != name:
-                line += " = " + quote(value[:PROMPT_VALUE_CHARS])
+                line += " = " + shown_value(value, el.get("role", ""))
             if el.get("enabled") is False:
                 line += " (disabled)"
             out.append(f"{line} @{cx},{cy}")

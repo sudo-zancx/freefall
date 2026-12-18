@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import re
 from collections import Counter
 import sys
@@ -45,6 +46,7 @@ DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
 OUTCOME_S = 1.2  # an action this old has shown its effect, or the window is loading
+CLAIM_HOLDS = 3  # a done the window contradicts is held this often; then it stands, saying so
 MAX_FINDS = 3  # word searches in one reply before it has to look at what they found
 MAX_STEPS = 40  # commands that one reply may run; a model stuck in a loop writes hundreds
 
@@ -78,6 +80,76 @@ def window_words(table, focus: str = "") -> str:
 
 ANSWER_S = 0.4  # apps answer a step within about 0.2 s; one that takes longer is noticed while the model writes
 
+
+
+def document_words(table) -> str:
+    """What the front window says of its file: which one, and whether all of it is saved."""
+    path, edited = getattr(table, "document", "") or "", getattr(table, "edited", None)
+    if path and not path.endswith("/"):
+        return f" (the file {path}" + (", with changes not saved yet)" if edited else ", all saved)" if edited is False else ")")
+    return " (not saved to a file yet)" if edited else ""
+
+
+FILE_NAME = re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{0,4}\b")
+SAVES = re.compile(r"\b(sav(?:e|ed|es|ing)|written|wrote|writes?|stored|in it|now (?:ends|says|reads|contains|holds|has))\b", re.I)
+MOVES = re.compile(r"\b(mov(?:e|ed|es|ing)|put|now in|into|inside|organi[sz]ed|sorted)\b", re.I)
+RENAMED = re.compile(r"\brenam\w*\s+(?:the\s+file\s+)?([\w.-]+\.\w+)\s+(?:to|as|into)\s+([\w.-]+\.\w+)", re.I)
+NOT_DONE = re.compile(r"\b(not|cannot|unable|failed|is left|left for you|only you)\b|n't\b", re.I)
+LISTS = {"AXRow", "AXCell", "AXImage", "AXStaticText", "AXTextField"}
+
+
+def bare_path(path: str) -> str:
+    """/tmp and /var are /private/tmp and /private/var on a Mac: one place, two names."""
+    p = path.rstrip("/") or "/"
+    return p.removeprefix("/private") if re.match(r"/private/(tmp|var|etc)(/|$)", p) else p
+
+
+def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
+    """What the window in front, as the app's accessibility tells it, says against a claim to be
+    done with files: a document still unsaved or saved as another file, a renamed or moved file
+    a Finder window does not show where it is said to be. "" when nothing is against it."""
+    if table is None or not claim.strip() or NOT_DONE.search(claim):
+        return ""
+    title = getattr(table, "title", "") or ""
+    path, edited = getattr(table, "document", "") or "", getattr(table, "edited", None)
+    asked = {os.path.basename(m.group(0)).casefold(): m.group(0) for m in FILE_NAME.finditer(task)}
+    in_task = [m.group(0).rstrip(".,;:") for m in re.finditer(r"/[^\s\"']+", task)]
+    named = [m.group(0) for m in FILE_NAME.finditer(claim) if m.group(0).casefold() in asked]
+    if edited and re.search(r"\bsav", claim + " " + task, re.I) and SAVES.search(claim):
+        return (f"the window in front, {quote(title)}, still has changes that are not saved (the app marks it as edited), so the save has not happened. "
+                "Save it and look at what comes up: a sheet may ask for a name and a folder, or whether to replace a file.")
+    if named and SAVES.search(claim) and focus != "Finder":
+        if path and not path.endswith("/"):
+            here = os.path.basename(path)
+            if here.casefold() not in {n.casefold() for n in named}:
+                return (f"the window in front shows the file {quote(path)}, not {' or '.join(quote(n) for n in named)}. "
+                        "What you did went into that file. Open the right one and do it there.")
+            whole = next((p for p in in_task if os.path.basename(p).casefold() == here.casefold()), "")
+            if whole and bare_path(os.path.dirname(whole)).casefold() != bare_path(os.path.dirname(path)).casefold():
+                return f"{quote(here)} in front is the one in {quote(os.path.dirname(path))}, not the one in {quote(os.path.dirname(whole))} that was asked for."
+        elif edited is not None and not any(n.casefold() in title.casefold() for n in named):
+            return f"the document in front, {quote(title)}, is not saved as {' or '.join(quote(n) for n in named)}."
+    if focus != "Finder":
+        return ""
+    listed = {str(el.get("title") or el.get("value") or "").strip().casefold() for el in table.elements.values() if el.get("role") in LISTS}
+    a_list = any(el.get("role") in ("AXRow", "AXCell") for el in table.elements.values()) or path.endswith("/")
+    if m := RENAMED.search(claim):
+        old, new = m.group(1), m.group(2)
+        if not a_list:
+            return f"the window in front, {quote(title)}, lists no files, so nothing shows {quote(new)}. Look in the folder of the file: is {quote(new)} there, and {quote(old)} gone?"
+        if new.casefold() not in listed:
+            return f"the folder in front, {quote(title)}, does not list {quote(new)}."
+        if old.casefold() in listed:
+            return f"the folder in front, {quote(title)}, still lists {quote(old)}: it was not renamed (or a copy was made)."
+        return ""
+    if MOVES.search(claim) and a_list:
+        kinds = {k.casefold() for k in re.findall(r"\.(\w{1,5})\s+files\b", claim)}
+        still = sorted(n for n in listed if n in {x.casefold() for x in named} or kinds and "." in n and n.rsplit(".", 1)[1] in kinds)
+        into = {x.strip().casefold() for x in re.findall(r"\b(?:into|in|to|inside)\s+(?:the\s+)?[\"\u201c']?([\w][\w .-]{0,40}?)[\"\u201d']?(?:\s+folder\b|[,.;]|\s+and\b|$)", claim)}
+        if still and title.strip().casefold() not in into:
+            return (f"the folder in front, {quote(title)}, still lists {', '.join(quote(x) for x in still[:6])}: they were copied, not moved, or not moved at all. "
+                    "In Finder cmd+c then cmd+v makes a copy; cmd+c then cmd+option+v in the other folder moves.")
+    return ""
 
 
 def plain_words(text: str) -> str:
@@ -342,6 +414,7 @@ class Brain:
         self._wrote = ""  # what it typed during this task
         self._amounts_asked = 0
         self._blind_dones = 0  # answers held because nobody had seen what the steps did
+        self._claim_holds = 0  # answers held because the window says otherwise about a file
         self._marked: set = set()  # (kind, text) drawn for this request
         self._quiet_after = False  # no change was seen after the last steps: the next reading tells
         self._outdated = self._outdated_raw = ""  # the step of this reply that was aimed at a picture no longer true
@@ -588,7 +661,7 @@ class Brain:
         self._challenged = False  # asked once whether it is sure, when it sees that differently
         self.wants_to_act = False
         self._kept_say = ""
-        self._blind_dones, self._reviewed = 0, False
+        self._blind_dones, self._reviewed, self._claim_holds = 0, False, 0
         self._amounts, self._wrote, self._amounts_asked = set(), "", 0
         self.plan, self._afresh, self._ruts, self._written = [], False, 0, {}
         self._spoke = self._acted_unseen = self._turn_mutated = self._batch_failed = self._wants_look = False
@@ -830,6 +903,19 @@ class Brain:
             self.feedback.append("You wrote done, but a step before it failed or was refused. See the view and do what is missing.")
         elif cmd.verb == "done" and self.order is False:
             self._done_summary = cmd.args["text"] or " ".join(self.said[-1:]) or "done"  # a word in a conversation claims nothing
+        elif cmd.verb == "done" and (against := await self._claim_problem(cmd.args["text"])):
+            # What the app itself says about the file outweighs how often the claim was written.
+            self._claimed = True
+            self._claim_holds += 1
+            if self._claim_holds > CLAIM_HOLDS:
+                self.print(f"  done stands, not confirmed: {against}")
+                self._done_summary = f"{cmd.args['text'].rstrip()} (Not confirmed: {against})"
+                self._answers.append(cmd.args["text"])
+            else:
+                self.print(f"  done held: {against}")
+                self._held_done = cmd.args["text"] or None
+                self._wants_look = True
+                self.feedback.append(f"You wrote done, but {against} Look at it and put it right; write done only when the window shows it.")
         elif cmd.verb == "done" and not self._acted_unseen and self._done_holds.get(cmd.args["text"].strip().casefold(), 0) >= 2:
             # Held twice and written the same a third time: more holds only cost turns
             # (sim runs: right answers ending as "I kept repeating").
@@ -1517,7 +1603,7 @@ class Brain:
             context = native_context(
                 task=self.task, latest=self.transcript[-3:], turn=turn, last_turn=bool(self.cfg.max_turns) and turn >= self.cfg.max_turns,
                 notes=self._recap(), page=self._page_part(table) if not words_first else "(what is new on the page comes with the next turn)" if table.page else "",
-                window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else ""),
+                window=(frame.meta.get("focus") or "unknown app") + (f", titled {quote(title)}" if title else "") + document_words(table),
                 elements=self._element_lines(table, look), picture=look, steps=self.confirmed[self._told:],
                 feedback=self.feedback, hints=self.before + self.hints + [f"(So far {x})" for x in self._made_line()], held=self.executor.held.describe(), transcript=self._new_words(),
                 done=tally(self.confirmed) if turn > 2 else "", plan=self._plan_line(), says=self.order is not None, think=self.order is True, unseen=unseen,
@@ -1528,6 +1614,7 @@ class Brain:
                 self.guard.page = getattr(table, "page", "") or ""
                 self.guard.texts = table.state_text(limit=200) if table is not None else ""
                 self.guard.task, self.guard.window = " / ".join([self.task, *self.transcript[-2:]]) + self._before_that(), f"{frame.meta.get('focus') or ''}, {title}"
+                self.guard.opened = ""  # what a step of this reply opens, kept apart from any title
             if read and turn == 1 and not self.hints and not self.feedback:
                 context = f"The user says: {self.task}\n{the_time(self.task)}"  # everything else it has just read
         else:
@@ -1744,6 +1831,7 @@ class Brain:
                     self._searched = p.args["text"][4:].strip()
                 if self.guard is not None and p.verb == "open":
                     self.guard.window += f", then {p.args['text']}"  # later lines of this reply may act there
+                    self.guard.opened = p.args["text"]
                 if self.guard is not None and p.verb in MUTATING:
                     self.guard.selected = p.args["text"] if p.verb == "select" else self.guard.selected if p.verb == "press" else ""
                 if p.verb == "el_type" and (p.args.get("element") or {}).get("role") == "AXSearchField":
@@ -1990,6 +2078,13 @@ class Brain:
             await asyncio.sleep(0.08)
         ms = 1000 * (self.clock.now() - start)
         self._log("expect", text=text, seen=seen, ms=round(ms))
+        if seen and acted and want in shown_form(window_words(self.table)) and (getattr(self.table, "title", "") or "") == (getattr(table, "title", "") or ""):
+            # It was in this window before the steps too ("photo.png" in the folder it was to leave):
+            # seeing it again shows nothing of what they did.
+            self.print(f"  expect seen, but it was there before the steps: {text[:60]}")
+            self.confirmed.append(f"saw {quote(text)} (it was there before these steps too)")
+            self.feedback.append(f"expect {quote(text)} proves nothing here: the window showed it before your steps as well. Check what changed instead.")
+            return
         if seen:
             self._seen_ok = True
             self.print(f"  expect seen after {ms:.0f} ms: {text[:60]}")
@@ -2022,6 +2117,21 @@ class Brain:
             return False
         there = shown_form(window_words(now, str((frame.meta or {}).get("focus") or "")))
         return all(shown_form(n) in there for n in re.findall(r"\d[\d,.]*\d|\d", claim))
+
+    async def _claim_problem(self, claim: str) -> str:
+        """`claim_problem` on the window as it is now, once the last step has had time to show."""
+        if self.cfg.dry_run or not self.cfg.text_turns or self.cfg.guide or self.order is False or self.elements is None or self._claim_holds > CLAIM_HOLDS:
+            return ""
+        if not FILE_NAME.search(claim) and not re.search(r"\b(sav|mov|renam|folder|files?\b)", claim, re.I):
+            return ""  # says nothing about files
+        acted = self._last_dispatch_t
+        while acted is not None and self.clock.now() - acted < OUTCOME_S and not self._spoke and not self.killswitch.stopped:
+            await asyncio.sleep(0.03)
+        frame = self.ring.newest()
+        if frame is None:
+            return ""
+        table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+        return claim_problem(claim, " ".join([self.task, *self.transcript[-3:]]), table, str((frame.meta or {}).get("focus") or ""))
 
     async def _moved_on(self, frame: Frame) -> bool:
         """Has the window changed since `frame`, the one a done was written from?

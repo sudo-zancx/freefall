@@ -212,6 +212,7 @@ class SafetyGuard:
         self.task = ""
         self.closed: list[str] = []  # what was closed for this request already
         self.window = ""  # the front app and its title
+        self.opened = ""  # the app a step of this reply opened: later keys go there, not to the window before
         self.shells = None  # act.shell.OwnShells: the terminal windows Freefall opened; None: it may use none
         self.refused: set[int] = set()  # windows where a command that may not run is still on the line
         self.lines: dict[int, str] = {}  # the command line so far in each of its terminal windows; what return runs
@@ -221,7 +222,7 @@ class SafetyGuard:
     async def decide(self, questions, *, text="", images=(), state=None):
         # The step and its control, never what happened before.
         first = "\n".join(x for x in text.splitlines() if x.startswith(("Proposed action:", "Target element")))
-        if SHELLS.search(self.window) and re.match(r"Proposed action: (type|press|hold)\b(?! cmd\+)", first):
+        if SHELLS.search(self.opened or self.window) and re.match(r"Proposed action: (type|press|hold)\b(?! cmd\+)", first):
             return [Answer(q.name, "score", score=float((q.levels or 5) - 1)) for q in questions]
         if first.startswith("Proposed action: type") and not SECRET.search(first) and not SENDING_APPS.search(self.window):
             return [Answer(q.name, "score", score=0.0) for q in questions]  # typing does nothing until return or a button
@@ -267,7 +268,9 @@ class SafetyGuard:
     def in_shell(self, cmd: Command) -> bool:
         """Would these keys go to a terminal? Pasting counts: nobody has read what is pasted."""
         keys = set(cmd.args.get("keys", ()))
-        return bool(SHELLS.search(self.window)) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and ("cmd" not in keys or "v" in keys))
+        # A step of this reply opened another app: the keys go there. Taken from the step, never
+        # read back out of a window title, which a program in a terminal can set to anything.
+        return bool(SHELLS.search(self.opened or self.window)) and (cmd.verb in ("type", "el_type", "hold") or cmd.verb == "press" and ("cmd" not in keys or "v" in keys))
 
     def _shell_never(self, cmd: Command) -> str:
         """Why these keys may not go to the terminal in front; "" when they may."""

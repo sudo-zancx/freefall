@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import random
 import time
 import re
@@ -85,8 +86,32 @@ def web_browser() -> str:
         return "Safari"
 
 
+# Files that only show something when opened: text, pictures, PDFs, office documents, sound and film.
+DOCUMENTS = {"txt", "text", "md", "markdown", "rtf", "rtfd", "csv", "tsv", "json", "xml", "yaml", "yml", "log", "ini", "pdf",
+             "png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff", "bmp", "webp", "doc", "docx", "odt", "pages", "numbers",
+             "key", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "mp3", "m4a", "wav", "aiff", "flac", "mp4", "mov", "m4v"}
+
+
+def is_document(path: str) -> bool:
+    """A file open can show without running anything: a known document kind, and not executable."""
+    import os
+
+    return path.rsplit(".", 1)[-1].casefold() in DOCUMENTS and "." in os.path.basename(path) and not os.access(path, os.X_OK)
+
+
+def opens_with(path: str) -> str:
+    """The name of the app the Mac opens this file with; "" when it cannot tell."""
+    try:
+        from AppKit import NSURL, NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(NSURL.fileURLWithPath_(path))
+        return str(app.lastPathComponent()).removesuffix(".app") if app is not None else ""
+    except Exception:
+        return ""
+
+
 def open_locally(target: str, at: tuple[float, float] | None = None) -> str | None:
-    """Launch or bring forward an app by name, or open a folder. None on success."""
+    """Launch or bring forward an app by name, or open a folder or a document. None on success."""
     import os
     import subprocess
     import sys
@@ -96,9 +121,14 @@ def open_locally(target: str, at: tuple[float, float] | None = None) -> str | No
     target = target.strip()
     path = os.path.expanduser(target)
     if target.startswith(("~", "/")):
-        if not os.path.isdir(path):
-            return f"no such folder: {target}"
-        argv = ["/usr/bin/open", path]  # folders only: never a file, a script or a URL
+        if os.path.isfile(path) and is_document(path):
+            argv = ["/usr/bin/open", path]  # a document, in the app the Mac opens it with
+        elif os.path.isfile(path):
+            return f"{target} is not a document open may show (it could run something): open its folder instead"
+        elif not os.path.isdir(path):
+            return f"no such file or folder: {target}"
+        else:
+            argv = ["/usr/bin/open", path]  # a folder; never a script, an app or a URL
     elif address := maps_address(target, at):
         argv = ["/usr/bin/open", address]
     elif m := re.fullmatch(r"\s*music:\s*(.+?)\s*", target, re.I):
@@ -524,6 +554,11 @@ class Executor:
                         res.error = await self.local_elements.app_in_front(web_browser())
                         if res.error is None and not await self.local_elements.page_up(site, before):
                             res.note = f"{name} is still loading. Wait for it; opening it again only makes another tab."
+                    elif name.startswith(("~", "/")) and os.path.isfile(os.path.expanduser(name)):
+                        # A document comes up in the app the Mac opens it with, not in the Finder.
+                        app = await asyncio.to_thread(opens_with, os.path.expanduser(name))
+                        res.error = await self.local_elements.app_in_front(app) if app else None
+                        res.note = f"Opened {os.path.basename(name)} in {app}." if app else ""
                     else:
                         name = "Music" if name.lower().startswith("music:") else name
                         res.error = await self.local_elements.app_in_front(name, 0.8 if folders_called(name) else 4.0)

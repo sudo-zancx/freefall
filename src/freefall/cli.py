@@ -31,6 +31,21 @@ def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
         cfg.set_key_env(vendor.strip().lower(), env.strip())
 
 
+def live_guard(provider, executor, out, task: str):
+    """The quick model check that allows or blocks a risky step, for a live run. On a Mac it
+    knows the terminal windows Freefall opens itself: open "new terminal", which the
+    prompt offers, gives one here as in the app."""
+    from .safety.guard import SafetyGuard
+
+    guard = SafetyGuard(provider.ask, printer=out)
+    guard.task = task
+    if sys.platform == "darwin":
+        from .act.shell import OwnShells
+
+        executor.shells = guard.shells = OwnShells()
+    return guard
+
+
 def _config_from_args(args) -> Config:
     overrides = {
         "provider": getattr(args, "provider", None),
@@ -604,10 +619,7 @@ async def _run_async(args, cfg: Config) -> int:
             args.on_brain(brain)
         if overlay.running and hasattr(provider, "ask"):
             # No pop-ups: a quick model check allows or blocks a risky step.
-            from .safety.guard import SafetyGuard
-
-            guard = SafetyGuard(provider.ask, printer=out)
-            guard.task = args.text or ""
+            guard = live_guard(provider, executor, out, args.text or "")
             gate.decider, gate.confirm = guard, guard.confirm
             brain.guard = guard
             overlay.clear()

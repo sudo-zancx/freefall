@@ -242,6 +242,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
     table.page, table.doc = page, doc
     title = _attr(AS, root, "AXTitle")
     table.title = "".join(c for c in title if c.isprintable())[:80] if isinstance(title, str) else ""
+    table.document, table.edited = document_state(AS, root)
     if any(el.get("role") in FIELDS for el in out.values()):
         # Where typing goes now and what is there already, also for a field just out of view.
         has = _attr(AS, app, "AXFocusedUIElement")
@@ -252,6 +253,24 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
     table.lists = long_lists
     table.refs = refs  # the live elements behind the numbers, for `LocalElements.act`
     return table
+
+
+def document_state(AS, window) -> tuple[str, bool | None]:
+    """The file a window shows, as a path, and whether it has changes not saved yet.
+    Apps say the second on the window or on its close button (the dot in it)."""
+    from urllib.parse import unquote, urlparse
+
+    try:
+        url = _attr(AS, window, "AXDocument")
+        url = str(url) if url is not None else ""
+        path = unquote(urlparse(url).path) if url.startswith("file:") else url if url.startswith("/") else ""
+        edited = _attr(AS, window, "AXEdited")
+        if not isinstance(edited, bool):
+            close = _attr(AS, window, "AXCloseButton")
+            edited = _attr(AS, close, "AXEdited") if close is not None else None
+        return path, bool(edited) if isinstance(edited, (bool, int)) else None
+    except Exception:
+        return "", None
 
 
 def _live_text(AS, elem) -> tuple:
