@@ -1085,7 +1085,10 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
-            self._acted_unseen = self._acted_unseen or cmd.verb != "glide"
+            # An app opened by name was confirmed in front by the executor: its result is known
+            # without another look (the look cost a whole turn, 2.6-4 s on the MacBook engine).
+            seen_open = cmd.verb == "open" and res.error is None and not res.note and not self.cfg.dry_run and not re.search(r"[./:~]", cmd.args.get("text", "") or "")
+            self._acted_unseen = self._acted_unseen or (cmd.verb != "glide" and not seen_open)
             self._seen_ok = False
             self._since_expect.add(cmd.verb)
         # The gate reads these lines as context, so no words of an error go in: one
