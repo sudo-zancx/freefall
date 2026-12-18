@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -60,7 +61,9 @@ class Overlay:
         self._asked: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
         if argv is None:
             path = client_path() if sys.platform == "darwin" else None
-            argv = [str(path), "overlay", *(["--hotkey"] if on_task else [])] if path else None
+            # FREEFALL_SHOW_IN_RECORDINGS=1: the island shows in screen recordings (for filming a demo).
+            show = os.environ.get("FREEFALL_SHOW_IN_RECORDINGS") == "1"
+            argv = [str(path), "overlay", *(["--hotkey"] if on_task else []), *(["--recordable"] if show else [])] if path else None
         if argv is None:
             return
         try:

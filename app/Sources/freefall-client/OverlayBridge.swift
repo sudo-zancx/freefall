@@ -54,7 +54,9 @@ enum OverlayBridge {
         app.setActivationPolicy(.accessory)
         let overlay = OverlayController()
         overlay.show()
-        if args.flags.contains("sheet") { overlay.setVisibleToCapture(true) }  // review screenshots only
+        // Review screenshots, or filming a demo: the island shows in screen recordings, and so in
+        // what the model sees too. Off otherwise, so the model never reads its own island.
+        if args.flags.contains("sheet") || args.flags.contains("recordable") { overlay.setVisibleToCapture(true) }
         overlay.model.onStop = {
             FileHandle.standardOutput.write(Data("stop\n".utf8))
         }
