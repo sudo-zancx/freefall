@@ -371,6 +371,13 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
         if isinstance(got, Command):
             got.source = raw
         return got
+    if len(hits) > 1 and not by_id and len(inside := [h for h in hits if (elements.get(h) or {}).get("sheet")]) == 1:
+        hits = inside  # one of them is in the dialog in front: that is the one meant
+    if len(hits) == 1:
+        got = _element_line(verb, verb, verb, f"#{hits[0]}{tail}", raw, index, elements)
+        if isinstance(got, Command):
+            got.source = raw
+        return got
     if hits and kind == "el_press" and all((elements.get(h) or {}).get("role") == "AXLink" for h in hits):
         # Links of one name on a page: menu, logo and text lead to the same place. The first in view.
         first = next((h for h in hits if not elements.get(h).get("off")), hits[0])
@@ -444,6 +451,7 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
     s = _clean(line)
     if not s or s.startswith("#") or s.startswith("//"):
         return None
+    s = re.sub(r'""([^"]+)""', r'"\1"', s)  # press ""Name"": the name, quoted once
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
     if not m:
         return None

@@ -127,13 +127,14 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
             lines, controls, page_refs = read(AS, web, pid, lambda r: to_frame(r, view, frame.width, frame.height))
             doc = document(lines, controls)
         page = "\n".join(doc)
-        queue, seen, out, texts, refs = [root], 0, {}, [], {}
+        queue, seen, out, texts, refs = [(root, False)], 0, {}, [], {}
         long_lists = []
         deadline = time.monotonic() + budget_s
         while queue and seen < MAX_NODES and len(out) < MAX_ELEMENTS and time.monotonic() < deadline:
-            elem = queue.pop(0)
+            elem, sheet = queue.pop(0)
             seen += 1
             role = _attr(AS, elem, "AXRole")
+            sheet = sheet or role == "AXSheet" or _attr(AS, elem, "AXSubrole") in ("AXDialog", "AXSystemDialog")
             if role == "AXWebArea" and page:
                 continue  # read as a document
             if role in ("AXOutline", "AXTable", "AXList") and len(long_lists) < 3:
@@ -186,6 +187,8 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                         el["role"] = "AXSearchField"  # some are named after the app ("Apple Maps"): say what it is for
                     if _attr(AS, elem, "AXEnabled") is False:
                         el["enabled"] = False
+                    if sheet:
+                        el["sheet"] = True  # in the dialog in front: where a press of a shared name goes
                     out[len(out) + 1] = el
                     refs[len(out)] = elem
             children = _attr(AS, elem, "AXChildren")
@@ -198,7 +201,7 @@ def read_table(frame: Frame, pid: int, budget_s: float = 0.25) -> ElementTable |
                         shown.append(c)
                 children = shown
             if children:
-                queue.extend(list(children))
+                queue.extend((c, sheet) for c in children)
     except Exception:
         return None
     places: set[tuple] = set()
