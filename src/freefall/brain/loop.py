@@ -1729,7 +1729,7 @@ class Brain:
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
-            + (f" ({ahead} clip(s) read ahead)" if ahead else "")
+            + (f" ({ahead} clip(s) read ahead)" if ahead else "") + ("" if look else ", no picture: text only")
         )
         kept_images = self._keep_frames(frames if look else [], frame) if self.cfg.keep_frames else []
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
