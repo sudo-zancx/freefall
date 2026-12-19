@@ -2020,6 +2020,11 @@ class Brain:
                 self.print(f'say: "{words[:300]}"')
                 if self.order is False:
                     self._done_summary = words  # plain words are what a conversation is made of
+                elif self.confirmed and ASKS_VALUE.search(self.task) and not value_missing(words, self.task):
+                    # The value asked for, said in plain words after the work was done: that is the
+                    # answer. Holding out for it inside a done cost seven turns (12 s measured).
+                    self._done_summary = words
+                    self._answers.append(words)
                 elif self.overlay:
                     self.overlay.say(words[:400])
                 self.feedback.append("The user has read that. If it was your answer, write it as done \"...\"; otherwise go on with the steps.")

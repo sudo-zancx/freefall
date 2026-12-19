@@ -44,8 +44,7 @@ POWER = re.compile(r"\b(restart|shut\s+down|reboot)\b", re.I)
 PHONES = re.compile(r"^(phone|facetime)\b", re.I)
 SHELLS = re.compile(r"\b(terminal|iterm2?|warp|ghostty|console|kitty|alacritty)\b", re.I)
 # Return sends or runs what was typed here.
-SENDING_APPS = re.compile(r"\b(messages|mail|outlook|slack|discord|whatsapp|telegram|teams|signal|messenger|gmail|"
-                          r"terminal|iterm2?|warp|ghostty|console)\b", re.I)
+SENDING_APPS = re.compile(r"\b(messages|mail|outlook|slack|discord|whatsapp|telegram|teams|signal|messenger|gmail)\b", re.I)
 # A page asking whether a person is there: that answer is the user's, never an assistant's.
 HUMAN = re.compile(r"\b(verify(ing)?\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|i\s*(am|[\u2019']m)\s+not\s+a\s+robot|are\s+you\s+a\s+(robot|human)|"
                    r"confirm\s+(that\s+)?you\s*(are|[\u2019']re)\s+(a\s+)?human|re?captcha|hcaptcha|performing\s+security\s+verification|press\s+(and|&)\s+hold)\b", re.I)
@@ -234,8 +233,9 @@ class SafetyGuard:
             return True
         if PHONES.search(self.window) and cmd.verb in ("el_press", "click", "double"):
             return True
+        # The keys go to the app this reply opened, when it opened one, not the window it started on.
         return (cmd.verb == "press" and bool({"return", "enter"} & set(cmd.args.get("keys", ())))
-                and bool(SENDING_APPS.search(self.window)))
+                and bool(SENDING_APPS.search(self.opened or self.window)))
 
     def ends(self, cmd: Command) -> bool:
         return cmd.verb == "press" and {"esc" if k == "escape" else "alt" if k == "option" else k for k in cmd.args.get("keys", ())} in ENDS
