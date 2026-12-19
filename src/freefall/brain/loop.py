@@ -971,7 +971,10 @@ class Brain:
             self._claimed = True
             again = self._held_done is not None and self._held_done == cmd.args["text"]
             self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
-            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not self._seen_ok and self._blind_dones < 3:
+            nums = re.findall(r"\d[\d,.]*\d|\d", cmd.args["text"])
+            # A find in this reply read the page: an answer whose every number it showed was seen, not guessed.
+            read = bool(nums) and all(shown_form(n) in shown_form(" ".join(self._reports)) for n in nums)
+            if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not self._seen_ok and not read and self._blind_dones < 3:
                 self._blind_dones += 1  # each reply acts again and claims again: after three looks it stands
                 # The model has not seen what its last actions did. Take the
                 # claim as a plan, not a fact: one more look decides.
