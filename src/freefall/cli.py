@@ -965,6 +965,9 @@ async def _companion(args, cfg: Config) -> int:
             await fresh()
 
     mate = Companion(provider.ask, here, fit, overlay.say, label=overlay.label)
+    # A model that hears the request decides in its first answer whether it is an order;
+    # a separate question first cost a model call and more silence.
+    mate.direct = bool(getattr(cfg, "hear_audio", False))
 
     def ahead() -> None:
         """They are about to ask (the panel opened, a voice began): the screen is watched by then."""
@@ -1045,6 +1048,8 @@ def cmd_companion(args) -> int:
     cfg = _config_from_args(args)
     if getattr(cfg, "hear_audio", False):
         os.environ["FREEFALL_HEAR_AUDIO"] = "1"  # the client hands over each spoken clip
+        # The model hears the clip itself: hearing it again with Parakeet first only made them wait.
+        os.environ.setdefault("FREEFALL_PARAKEET", "0")
     if getattr(cfg, "screen_input", "image") != "video" or sys.platform != "darwin":
         print('the companion needs macOS and screen_input = "video" (see VIDEO_INPUT.md)')
         return 2

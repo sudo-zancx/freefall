@@ -2027,6 +2027,13 @@ class Brain:
                 self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
+        if (self._done_summary is None and n_cmds and not stopped and not over and self._opened and not self._acted_unseen
+                and len(self.task) <= 60 and self._opened.casefold() in self.task.casefold()
+                and all(line.startswith("open ") for line in reply.splitlines())):
+            # "Open Safari", and Safari came to the front: that is the whole request. Another
+            # turn only to write done cost a model call (1.5 s measured) before the answer.
+            self._done_summary = f"{self._opened} is open."
+            self._answers.append(self._done_summary)
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
