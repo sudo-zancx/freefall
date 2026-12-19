@@ -113,8 +113,8 @@ class Companion:
         """They are still speaking. As soon as it is certain what it starts with, it starts."""
         said = text.split()[:-1]  # the last word may still be growing
         self._heard = " ".join(said)
-        if not self._idle() or len(said) < 2 or self._over is not None and not self._over.done():
-            return
+        if self.direct or not self._idle() or len(said) < 2 or self._over is not None and not self._over.done():
+            return  # direct: the model hears the whole request the moment they stop; two judging calls per word cost the engine
         words = " ".join([self.talk.words, *said]).strip()
         if words != self._overheard:
             self._overheard = words
