@@ -1099,6 +1099,10 @@ class Brain:
                 cmd.args["text"] = f"{self._opened} is open."
                 self._done_summary = cmd.args["text"]
                 self._answers.append(cmd.args["text"])
+            elif not cmd.args["text"].strip() and self.confirmed and not self._acted_unseen and any(re.match(r"(type|drag|close)\b|press cmd\+s", x) for x in self.confirmed[-6:]) and self.order is not False:
+                cmd.args["text"] = "Done."  # it did the job and saw it done: a turn only to put "done" into words is not worth it
+                self._done_summary = cmd.args["text"]
+                self._answers.append(cmd.args["text"])
             elif not cmd.args["text"].strip() and self.confirmed and self.order is not False and self._empty_dones < 2:
                 self._empty_dones += 1  # a done that says nothing tells the user nothing
                 self.print("  done held: it says nothing")
