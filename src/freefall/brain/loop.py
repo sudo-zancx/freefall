@@ -170,6 +170,7 @@ REPLACED = re.compile(r"\b(?:replace|change|swap|turn)\s+(?:every|all|each)?\s*(
 REPLACED_NOW = re.compile(r"\b(?:every|all|each)\s+[\"'\u201c]?(\w+?)s?[\"'\u201d]?\s+(?:is|are)\s+now\s+[\"'\u201c]?(\w+)", re.I)
 
 
+CHANGES = re.compile(r"\b(?:create|make|move|rename|delete|remove|save|type|write|add|replace|change|sort|rotate|copy|paste|fix|correct|edit|insert|append|duplicate|organi[sz]e|empty|clear|turn\s+(?:on|off))\b", re.I)
 ASKS_VALUE = re.compile(r"\b(?:what|which)(?:'s|\s+is|\s+was)?\s+(?:the\s+)?(?:\w+\s+)?(?:version|year|number|date|price|population|percentage|total|result|temperature)\b|\bhow\s+(?:many|much|old|tall|long|far)\b|\bwork\s+out\b|\bwhen\s+was\b", re.I)
 NUMBER_WORDS = re.compile(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|hundred|thousand|million|billion|none|no)\b", re.I)
 
@@ -438,7 +439,7 @@ class Brain:
         self._seen_view = None  # (app pid, frame size) the model last saw a picture of
         self._last_reply: str | None = None
         self._acted_unseen = False  # an action ran this turn; its result is not in any frame the model has read
-        self._empty_dones = 0
+        self._empty_dones = self._idle_dones = 0
         self._seen_ok = False  # an expect after the last action of this reply was seen: its done needs no other look
         self._opened = ""  # the app the last action opened and saw in front
         self._since_expect: set[str] = set()  # what this reply did since its last expect
@@ -756,7 +757,7 @@ class Brain:
         self._outdated, self._view_moved, self._spot_moved, self._let_by = "", 0, 0, None
         self._unanswered = False
         self._backs = self._no_gain = self._back_turn = 0
-        self._looks = self._empty_dones = 0
+        self._looks = self._empty_dones = self._idle_dones = 0
         self._page_read = self._recalled = self._claimed = False
         self._asked_where = False
         self._reports: list[str] = []  # what steps reported back: as good as seen
@@ -1093,6 +1094,11 @@ class Brain:
             elif not self.confirmed and (len(self.task) > 120 or not cmd.args["text"].strip() and not self.said and not self.cfg.dry_run and self.cfg.text_turns) and not again:
                 self.print("  done held: nothing has been done for this request")
                 self.feedback.append("You wrote done without doing anything for this request. What is on screen may be from before: the user asked for this now, so do it.")
+            elif (CHANGES.search(self.task) and self._idle_dones < 2 and self.order is not False and self.confirmed
+                  and not any(re.match(r"(type|el_type|press|click|double|drag|close|select|set|place|hold|move)\b", x) and "(not done)" not in x for x in self.confirmed)):
+                self._idle_dones += 1  # opening and looking change nothing, and the task asks for a change
+                self.print("  done held: nothing has been changed yet")
+                self.feedback.append("Nothing has been changed yet: so far you only opened or looked. Do the rest of the task now, then write done with what you did.")
             elif not cmd.args["text"].strip() and self._opened and not self._acted_unseen and len(self.task) <= 60:
                 # A short request to open an app, confirmed in front: the done can say so itself.
                 # Another look only to put that into words cost two turns (8-10 s live).
@@ -2145,7 +2151,7 @@ class Brain:
                 self.print(f'say: "{words[:300]}"')
                 if self.order is False:
                     self._done_summary = words  # plain words are what a conversation is made of
-                elif self.confirmed and not self._acted_unseen and re.match(r"(?i)done\b[\s:.,!—-]", words + " "):
+                elif self.confirmed and not self._acted_unseen and re.match(r"(?i)done\b[\s:.,!—-]", words + " ") and (not CHANGES.search(self.task) or self._changed()):
                     # It said it was done in plain words instead of `done "..."`: three more
                     # turns asking it to rephrase cost 10 s (measured). Plain words are its answer.
                     self._done_summary = re.sub(r"(?i)^done\b[\s:.,!—-]*", "", words).strip() or "Done."
@@ -2178,6 +2184,10 @@ class Brain:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task", "think"}
+
+    def _changed(self) -> bool:
+        """Has any step so far been one that changes something (not only opening or looking)?"""
+        return any(re.match(r"(type|el_type|press|click|double|drag|close|select|set|place|hold|move)\b", x) and "(not done)" not in x for x in self.confirmed)
 
     def _still_true(self, cmd: Command, frame: Frame | None) -> bool:
         """Is the picture a step was aimed at still what is on screen? Asked again by the
