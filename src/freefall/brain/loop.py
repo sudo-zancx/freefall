@@ -1160,7 +1160,10 @@ class Brain:
                     self.feedback.append(f'{cmd.as_written}: what is there is the {hit["role"].removeprefix("AX").lower()} "{hit["title"][:80]}".')
             elif len(self.extra_images) < 2:
                 self._show_where(cmd, frame)
+        _t0 = time.monotonic()
         verdict: Verdict = await self.gate.finalize(judged, await assessment)
+        if (_ms := 1000 * (time.monotonic() - _t0)) > 300:
+            self.print(f"  slow: safety check took {_ms:.0f} ms")
         timing.extra["verdict"] = verdict.action
         if verdict.risk is not None:
             timing.extra["risk"] = round(verdict.risk, 3)
@@ -1201,7 +1204,10 @@ class Brain:
             whole = [x for x in re.findall(r"[~/][^\s\"']+", self.task) if x.rstrip(".,;").endswith("/" + name)]
             if whole:
                 cmd.args["text"] = whole[0].rstrip(".,;")
+        _t0 = time.monotonic()
         res = await self.executor.execute(cmd, frame) if self._still_true(cmd, frame) else None
+        if (_ms := 1000 * (time.monotonic() - _t0)) > 500:
+            self.print(f"  slow: {cmd.verb} took {_ms:.0f} ms to carry out")
         if res is None or self._outdated:
             self._outdated_raw = cmd.raw
             self.confirmed.append(f"{cmd.as_written} (not done)")
@@ -2139,6 +2145,11 @@ class Brain:
                 self.print(f'say: "{words[:300]}"')
                 if self.order is False:
                     self._done_summary = words  # plain words are what a conversation is made of
+                elif self.confirmed and not self._acted_unseen and re.match(r"(?i)done\b[\s:.,!—-]", words + " "):
+                    # It said it was done in plain words instead of `done "..."`: three more
+                    # turns asking it to rephrase cost 10 s (measured). Plain words are its answer.
+                    self._done_summary = re.sub(r"(?i)^done\b[\s:.,!—-]*", "", words).strip() or "Done."
+                    self._answers.append(self._done_summary)
                 elif self.confirmed and ASKS_VALUE.search(self.task) and not value_missing(words, self.task):
                     # The value asked for, said in plain words after the work was done: that is the
                     # answer. Holding out for it inside a done cost seven turns (12 s measured).
