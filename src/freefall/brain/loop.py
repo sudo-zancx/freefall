@@ -973,7 +973,7 @@ class Brain:
             self._held_done = cmd.args["text"] or None  # an answer held once and given again, word for word, stands
             nums = re.findall(r"\d[\d,.]*\d|\d", cmd.args["text"])
             # A find in this reply read the page: an answer whose every number it showed was seen, not guessed.
-            read = bool(nums) and all(shown_form(n) in shown_form(" ".join(self._reports)) for n in nums)
+            read = bool(nums) and all(shown_form(n) in shown_form(" ".join(r for r in self._reports if r.startswith('find "'))) for n in nums)
             if self.cfg.done_needs_look and not self.cfg.dry_run and not self.cfg.guide and self._acted_unseen and not self._seen_ok and not read and self._blind_dones < 3:
                 self._blind_dones += 1  # each reply acts again and claims again: after three looks it stands
                 # The model has not seen what its last actions did. Take the
@@ -984,7 +984,7 @@ class Brain:
                     "You wrote done in the same reply as an action, before seeing its result. Look at the picture now: "
                     "does it show what you claimed? Then write done alone, with what it shows. If it shows something else, what you did had another effect: do it another way."
                 )
-            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and not (self._opened and not self._acted_unseen) and await self._moved_on(frame) and not await self._same_page(cmd.args["text"]):
+            elif self.cfg.done_needs_look and self.cfg.text_turns and not self.cfg.dry_run and not self.cfg.guide and not self._seen_ok and not read and not (self._opened and not self._acted_unseen) and await self._moved_on(frame) and not await self._same_page(cmd.args["text"]):
                 self.print("  done held: the screen went on changing after the look it rests on")
                 self._wants_look = True
                 self.feedback.append("Since you looked, your last step has taken effect and the window has changed. Look at it as it is now. If it shows what was asked for, write done "
@@ -1013,7 +1013,7 @@ class Brain:
                 self.print(f"  done held: {', '.join(made_up)} was written but never seen")
                 self.feedback.append(f"You wrote {', '.join(made_up)}, but no page you read for this says so. Search the web for the real price of each now, in the currency of the request, and put that in its place. Only if a search shows none, take it out and say there that you did not find it. "
                                      "Then check your picks against the limits in the request.")
-            elif not self._reviewed and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15):
+            elif not self._reviewed and not read and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15):
                 self._reviewed = True  # once, and only for long jobs: about a second against a wrong result
                 self.print("  done held: one look over the whole job")
                 noted = "; ".join(self._notes()[-12:])
