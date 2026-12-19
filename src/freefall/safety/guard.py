@@ -356,6 +356,8 @@ class SafetyGuard:
             step = f'close "{app}"' if cmd.verb == "close" else f'close the window or tab in front: "{self.window[:120]}"'
             if app and app.casefold() in self.task.casefold() and not self._never(cmd, step) and (cmd.verb == "close" or not self.closed):
                 return True  # named by the user
+            if cmd.verb != "close" and re.search(r"\bclose\b.*\b(tabs?|windows?)\b|\b(tabs?|windows?)\b.*\bclose", self.task, re.I) and not self._never(cmd, step):
+                return True  # they asked for tabs or windows to be closed: each one is not a new question
             if self.closed and cmd.verb != "close":
                 step += f' (closed for this request already: {"; ".join(self.closed[-4:])})'
         if self.selected and cmd.verb == "press" and {"delete", "backspace"} & set(cmd.args.get("keys", ())):
