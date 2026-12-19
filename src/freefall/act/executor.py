@@ -527,7 +527,11 @@ class Executor:
                 click = Command("click", {"x": x, "y": y, "button": "left", "count": 1}, cmd.raw, cmd.index)
                 res = await self.execute(click, frame)
             if cmd.verb == "el_type" and res.error is None:
-                if self.live and getattr(self.local_elements, "select_first", False):
+                from freefall.commands import ADDRESS_BAR
+                address = bool(ADDRESS_BAR.fullmatch(" ".join(element_name(el).split())))
+                if self.live and (address or getattr(self.local_elements, "select_first", False)):
+                    # A browser's address bar keeps the current URL when focused this way: typed
+                    # onto it, the new address becomes a web search for both. Replace it.
                     self.local_elements.select_first = False
                     await self.execute(Command("press", {"keys": ["cmd", "a"]}, cmd.raw, cmd.index), frame)
                 typed = await self.execute(Command("type", {"text": cmd.args["text"]}, cmd.raw, cmd.index), frame)

@@ -574,6 +574,16 @@ class Brain:
 
         self._looking = (acted, asyncio.create_task(look()))
 
+    async def _on_page(self, claim: str) -> bool:
+        """Has it just looked at this window, and is every figure it gives there?"""
+        nums = re.findall(r"\d[\d,.]*\d|\d", claim)
+        frame = self.ring.newest()
+        if not nums or self._acted_unseen or not self.elements or frame is None:
+            return False
+        table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+        page = shown_form((table.page or table.state_text(limit=200, long=1500)) or "") if table is not None else ""
+        return bool(page) and all(shown_form(n) in page for n in nums)
+
     async def _second_look(self, claim: str) -> str:
         """What is wrong with a claim to be done, as fresh eyes see it, or "". Only after
         work on an order, and twice at most."""
@@ -1020,7 +1030,7 @@ class Brain:
                 self.print(f"  done held: {', '.join(made_up)} was written but never seen")
                 self.feedback.append(f"You wrote {', '.join(made_up)}, but no page you read for this says so. Search the web for the real price of each now, in the currency of the request, and put that in its place. Only if a search shows none, take it out and say there that you did not find it. "
                                      "Then check your picks against the limits in the request.")
-            elif not self._reviewed and not read and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15):
+            elif not self._reviewed and not read and not self.cfg.dry_run and self.cfg.text_turns and (len(self.plan) >= 3 or len(self.confirmed) >= 15) and not await self._on_page(cmd.args["text"]):
                 self._reviewed = True  # once, and only for long jobs: about a second against a wrong result
                 self.print("  done held: one look over the whole job")
                 noted = "; ".join(self._notes()[-12:])
