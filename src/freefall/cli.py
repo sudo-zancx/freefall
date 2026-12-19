@@ -991,9 +991,9 @@ async def _companion(args, cfg: Config) -> int:
             await fresh()
 
     mate = Companion(provider.ask, here, fit, overlay.say, label=overlay.label)
-    # A model that hears the request decides in its first answer whether it is an order;
-    # a separate question first cost a model call and more silence.
-    mate.direct = bool(getattr(cfg, "hear_audio", False))
+    # The model that works decides in its first answer whether it was an order, as for typed words:
+    # a separate question first cost a model call, then up to 1.2 s more of silence when unsure.
+    mate.direct = True
 
     def ahead() -> None:
         """They are about to ask (the panel opened, a voice began): the screen is watched by then."""
