@@ -870,6 +870,32 @@ async def _reflex_step(line: str, brain, gate, executor, ring, task: str) -> str
 
 
 
+async def _spoken_from(folder: Path, put, voice, Said) -> None:
+    """Test hook (FREEFALL_SAY_DIR): each NAME.json {"text": ..., "wav": path} dropped in the
+    folder arrives as speech does from the Mac client, voice on and off, then the words with
+    their sound, so the whole spoken path runs without a microphone."""
+    import json as _json
+
+    while True:
+        await asyncio.sleep(0.05)
+        for f in sorted(folder.glob("*.json")):
+            try:
+                item = _json.loads(f.read_text())
+                f.unlink()
+            except Exception:
+                continue
+            sound = None
+            if item.get("wav"):
+                try:
+                    sound = Path(item["wav"]).read_bytes()
+                except OSError:
+                    pass
+            print(f"[{time.time():.3f}] injected: {item.get('text', '')!r}", flush=True)
+            voice(True)
+            voice(False)
+            put(Said(item.get("text", ""), sound=sound))
+
+
 async def _companion(args, cfg: Config) -> int:
     from .brain.prompt import NATIVE_PROMPT
     from .companion import Companion
@@ -1003,6 +1029,8 @@ async def _companion(args, cfg: Config) -> int:
     if ms:
         asyncio.ensure_future(guard_ready())
     print(f"model ready ({ms:.0f} ms)" if ms else "the model server did not answer; tasks will wait for it")
+    if os.environ.get("FREEFALL_SAY_DIR"):
+        asyncio.ensure_future(_spoken_from(Path(os.environ["FREEFALL_SAY_DIR"]), put, voice, Said))
     last = time.monotonic()
     try:
         while True:
