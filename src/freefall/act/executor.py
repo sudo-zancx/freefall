@@ -427,6 +427,15 @@ class Executor:
         self.local_open = False  # `open "App"` launches or activates the app
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
+        typed_address = getattr(self, "_typed_address", None)
+        self._typed_address = None
+        if typed_address and cmd.verb == "press" and [k.lower() for k in cmd.args.get("keys", [])] in (["return"], ["enter"]):
+            # Return after an address went into the browser's address bar: the next step reads
+            # the new page, so it is waited for here, not with a model turn spent on "wait".
+            res = await self.execute(cmd, frame)
+            if res.error is None and self.live and self.local_elements is not None and hasattr(self.local_elements, "page_up"):
+                await self.local_elements.page_up(*typed_address, timeout=6.0)
+            return res
         res = ExecResult(cmd)
         if cmd.verb in {"mark", "sticky", "clear"}:
             return await self._mark(cmd, res, frame)
@@ -539,6 +548,8 @@ class Executor:
                 res.error, res.posted_t, res.injected = typed.error, typed.posted_t, typed.injected
                 if res.error is None and self.live:
                     await self.local_elements.typed(n, cmd.args["text"])
+                if res.error is None and self.live and address and "." in cmd.args["text"] and " " not in cmd.args["text"].strip() and hasattr(self.local_elements, "page_address"):
+                    self._typed_address = (cmd.args["text"].strip(), await asyncio.to_thread(self.local_elements.page_address))
             if cmd.verb == "el_press" and res.error is None and self.live and (t := getattr(self.local_elements, "_table", None)) is not None and hasattr(t, "only_selects"):
                 res.note = t.only_selects(n) or res.note
             res.command = cmd
