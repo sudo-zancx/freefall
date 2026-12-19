@@ -70,7 +70,7 @@ def web_address(target: str) -> str | None:
 
         return "https://www.google.com/search?q=" + quote_plus(" ".join(m.group(1).split()))
     m = re.fullmatch(r"(?:https?://)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(/[^\s\\]*|\?[^\s\\]*)?", t, re.I)
-    if not m or m.group(1).lower().endswith((".app", ".local", ".txt", ".pdf", ".md", ".sh", ".command")) and "://" not in t:
+    if not m or m.group(1).lower().endswith((".app", ".local", ".txt", ".pdf", ".md", ".sh", ".command", ".png", ".jpg", ".jpeg", ".gif", ".heic", ".rtf", ".doc", ".docx", ".csv", ".json", ".zip", ".mov", ".mp4", ".mp3", ".pages", ".numbers", ".key")) and "://" not in t:
         return None
     return "https://" + m.group(1).lower() + (m.group(2) or "")
 
@@ -560,6 +560,11 @@ class Executor:
                 res.error = "open needs the Freefall app client"
                 return res
             name = cmd.args.get("text", "")
+            folder = getattr(self, "_folder", "")
+            if folder and "/" not in name and not name.startswith("~") and os.path.exists(os.path.join(folder, name)):
+                name = os.path.join(folder, name)  # "banner.png" in the folder just opened, not a web site of that name
+            if name.startswith(("~", "/")) and os.path.isdir(os.path.expanduser(name)):
+                self._folder = os.path.expanduser(name)
             res.posted_t = self.clock.now()  # the app can be on screen before `open` returns
             place = name.rstrip("/").removeprefix(str(Path.home()) + "/").removeprefix("~/").removeprefix("/")
             if self.local_elements is not None and place in GO_MENU and name.startswith(("~", "/")):
@@ -592,7 +597,7 @@ class Executor:
                     # not for whatever the Mac opens it with (a picture went to Safari).
                     then = self._app_opened if doc and self._app_opened and time.monotonic() - self._app_opened[1] < 30 else None
                     with_app = then[0] if then and then[0].casefold() != (await asyncio.to_thread(opens_with, os.path.expanduser(name))).casefold() else ""
-                    with_app = with_app or (cmd.args.get("app", "") if site else "")
+                    with_app = with_app or (cmd.args.get("app", "") if site or doc else "")
                     res.error = await (asyncio.to_thread(open_locally, name, at, with_app) if with_app else asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error and "find application" in res.error:
                     app, why = await asyncio.to_thread(window_called, name)  # a window, by its title

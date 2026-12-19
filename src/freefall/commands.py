@@ -554,6 +554,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
             return bad(f"open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "open" and (m := re.fullmatch(r'-a\s+(?:"([^"]+)"|(\S+))\s+"?([^"]+?)"?\s*', text)):
+            return Command(verb, {"text": m.group(3), "app": m.group(1) or m.group(2)}, raw, index)  # open -a TextEdit file, as in a shell
         if verb == "open" and (m := re.fullmatch(r'"([^"]+)"\s+(?:in|with)\s+"?([^"]{1,60}?)"?\s*', text)):
             return Command(verb, {"text": m.group(1), "app": m.group(2)}, raw, index)  # open "page" in Safari
         return Command(verb, {"text": text}, raw, index)
@@ -645,9 +647,11 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         return Command(verb, {"key": key, "modifier": key in MODIFIERS}, raw, index)
 
     if verb == "wait":
-        v = _nums(tokens, 1)
+        v = _nums(tokens, 1) if tokens else [1000]  # wait alone: a second
         if v is None:
             return bad("wait needs MS")
+        if 0 < v[0] <= 30:
+            v = [v[0] * 1000]  # "wait 2" is two seconds, not two milliseconds
         if not 0 <= v[0] <= MAX_WAIT_MS:
             return bad(f"wait must be 0-{MAX_WAIT_MS} ms")
         return Command("wait", {"ms": v[0]}, raw, index)
