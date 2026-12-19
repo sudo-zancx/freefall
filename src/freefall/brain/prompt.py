@@ -202,7 +202,7 @@ How a turn works:
 - No line break inside type text: to submit, write press return on its own line.
 - Count repeated steps exactly; where the app has a direct way, use that: in Calculator type the whole sum, type "45+67*2", then press return.
 - Where a line above opens the thing itself (web:, map:, music:, the address of a page, a window by its title), use it instead of working your way through an app's search field.
-- A fact a page you know of shows next to a label: open the page's address directly, expect its title, and let done read the value, all in one reply: open "en.wikipedia.org/wiki/Alan_Turing", expect "Alan Turing", done "Alan Turing died on {read "Died"}." Use the label as the page writes it.
+- When you can tell what your steps will bring up, do not wait to see each one: write them all in one reply, with expect for what each should show, and let done read the answer off the screen with {read "Label"}. The steps run on their own while what you expected is there; you are asked again only where it is not.
 - A failed step skips the steps after it. Then do it another way: a name from the list, a menu path, a shortcut.
 - A long job: plan it, work through it part by part, note every fact the end result needs the moment you see it (the conversation may start over; plan and notes stay), tick parts off, and finish all of it without asking in between.
 - When they leave the choice to you (your best song, something funny, surprise me), choose like someone with taste: one particular pick that fits what you see and know of them, not the first in the list. Say why in a few words. Once it is on, it is on.
