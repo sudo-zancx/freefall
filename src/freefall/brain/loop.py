@@ -55,7 +55,7 @@ from ..act.webpage import changes, open_choices  # noqa: E402
 PAGE_CHARS = 12000  # of a web page's text per turn, about 0.8 s to read; scrolling down brings the next part
 STILL = " ... (They are still speaking: these are only their first words, and the whole sentence comes next. Begin with what is certain already, such as opening the app, page or search they named. Leave the rest.)"
 BLIND_S = 1.0  # the capture confirms what is on screen 20 times a second; after this long without, nobody knows
-EXPECT_S = 8.0  # the longest an expected text is waited for after a step: a page or an app on a slow day
+EXPECT_S = 3.0  # the longest an expected text is waited for: a miss costs one more look (~1.5 s), waiting 8 s cost more
 EXPECT_STILL_S = 1.5  # a window that has stood still this long without it will not show it by itself
 
 
