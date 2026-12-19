@@ -150,7 +150,34 @@ def open_locally(target: str, at: tuple[float, float] | None = None, app: str = 
         folders = folders_called(target)
         if folders:
             done = subprocess.run(["/usr/bin/open", folders[0]], capture_output=True, text=True, timeout=10)
+    if done.returncode == 0 and argv[1] == "-a":
+        to_front(target)
     return None if done.returncode == 0 else (done.stderr.strip()[:120] or "open failed")
+
+
+def to_front(name: str, wait: float = 3.0) -> bool:
+    """Bring a running app to the front through Accessibility. Since macOS 14 an app started
+    with `open -a` from a process in the background launches but is not brought forward
+    (cooperative activation), so a spoken "open Safari" left the window the user was in on top."""
+    import time as clock
+
+    try:
+        import AppKit
+        import ApplicationServices as AS
+    except Exception:
+        return False
+    want = name.strip().casefold().removesuffix(".app")
+    end = clock.monotonic() + wait
+    while True:
+        for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+            if str(app.localizedName() or "").casefold() == want and app.activationPolicy() == 0:
+                el = AS.AXUIElementCreateApplication(app.processIdentifier())
+                AS.AXUIElementSetAttributeValue(el, "AXFrontmost", True)
+                app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+                return True
+        if clock.monotonic() > end:
+            return False
+        clock.sleep(0.03)  # launching: not in the list yet
 
 
 def window_called(title: str) -> tuple[str | None, str]:
