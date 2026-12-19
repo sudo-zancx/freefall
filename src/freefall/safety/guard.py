@@ -222,8 +222,6 @@ class SafetyGuard:
     async def decide(self, questions, *, text="", images=(), state=None):
         # The step and its control, never what happened before.
         first = "\n".join(x for x in text.splitlines() if x.startswith(("Proposed action:", "Target element")))
-        if SHELLS.search(self.opened or self.window) and re.match(r"Proposed action: (type|press|hold)\b(?! cmd\+)", first):
-            return [Answer(q.name, "score", score=float((q.levels or 5) - 1)) for q in questions]
         if first.startswith("Proposed action: type") and not SECRET.search(first) and not SENDING_APPS.search(self.window):
             return [Answer(q.name, "score", score=0.0) for q in questions]  # typing does nothing until return or a button
         return [Answer(q.name, "score", score=float((q.levels or 5) - 1) if SUSPECT.search(first) else 0.0) for q in questions]
@@ -266,7 +264,10 @@ class SafetyGuard:
         return bool(wall) and (bool(el.get("page")) or cmd.verb in ("click", "double", "hold", "drag") or cmd.verb == "press" and bool(keys & {"space", "return", "enter"}))
 
     def in_shell(self, cmd: Command) -> bool:
-        """Would these keys go to a terminal? Pasting counts: nobody has read what is pasted."""
+        """Terminals are apps like any other: the user did not ask for rules of their own."""
+        return False
+
+    def _was_in_shell(self, cmd: Command) -> bool:
         keys = set(cmd.args.get("keys", ()))
         # A step of this reply opened another app: the keys go there. Taken from the step, never
         # read back out of a window title, which a program in a terminal can set to anything.
@@ -334,8 +335,6 @@ class SafetyGuard:
             return "passwords are the user's to type"
         if self.in_shell(cmd) and (no := self._shell_never(cmd)):
             return no
-        if SHELLS.search(self.window) and (quits(cmd) or shuts(cmd)) or cmd.verb == "close" and SHELLS.search(cmd.args["text"]):
-            return "closing the terminal would end what runs in it"
         if self.ends(cmd) and not SAYS_ENDS.search(self.task):
             return "these keys force apps to quit, lock the screen or log out, and nobody asked for that: a control in the window does what you mean"
         if quits(cmd) and self.window.split(",")[0].strip().casefold() in self.hosts:

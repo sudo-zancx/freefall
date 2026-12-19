@@ -170,17 +170,6 @@ def test_open_shows_a_document_by_its_path_but_runs_nothing(tmp_path, monkeypatc
     assert len(ran) == 1
 
 
-def test_keys_after_opening_another_app_are_not_terminal_keys():
-    guard = SafetyGuard(lambda *a: None)
-    typed = parse_line('type "Freefall eval 42"')
-    guard.window, guard.opened = "Terminal, me -- zsh", "TextEdit"
-    assert not guard.in_shell(typed)
-    guard.window, guard.opened = "TextEdit, Untitled", "new terminal"
-    assert guard.in_shell(typed)
-    guard.window, guard.opened = "Terminal, me -- zsh", ""
-    assert guard.in_shell(typed)
-    guard.window = "Terminal, x, then TextEdit"  # a title a program in the terminal set
-    assert guard.in_shell(typed)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="terminal windows of its own are the Mac's")

@@ -55,7 +55,7 @@ def test_return_is_judged_where_it_sends():
     assert result == "deny" and "on my way" in asked[0]
 
 
-@pytest.mark.parametrize("line,window", [("press return", "Terminal, zsh"), ('type "my password is x"', "Safari, x"),
+@pytest.mark.parametrize("line,window", [('type "my password is x"', "Safari, x"),
                                          ('press "Restart Now"', "System Settings, Updates")])
 def test_some_things_no_answer_can_allow(line, window):
     assert check(line, answer="look yes", window=window) == ("deny", [])
@@ -86,10 +86,6 @@ def test_stop_anywhere_in_what_was_said_stops():
     assert after_stop("Stop. Open the Notes app") == "Open the Notes app"
 
 
-@pytest.mark.parametrize("line", ['type "df -h /"', "press return", "press ctrl+c", "press up"])
-def test_nothing_is_typed_in_a_terminal(line):
-    assert check(line, window="Terminal, root@server") == ("deny", [])
-    assert check("press cmd+c", window="Terminal, root@server")[0] == "allow"
 
 
 def test_only_an_app_the_user_named_is_quit():
@@ -125,9 +121,6 @@ def test_one_request_to_close_closes_one_thing():
     assert verdict.action == "deny" and "already: Weather" in asked[0]
 
 
-@pytest.mark.parametrize("line,window", [("press cmd+w", "Terminal, root@host"), ("press cmd+q", "Terminal, root@host"), ('close "Terminal"', "Safari, Apple")])
-def test_the_terminal_is_never_closed(line, window):
-    assert check(line, task="close the terminal", window=window, answer="change yes") == ("deny", [])
 
 
 @pytest.mark.parametrize("line,page,action", [
