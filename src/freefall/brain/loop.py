@@ -2039,7 +2039,7 @@ class Brain:
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
         if (self._done_summary is None and n_cmds and not stopped and not over and self._opened and not self._acted_unseen
-                and len(self.task) <= 60 and self._opened.casefold() in self.task.casefold()
+                and len(asked := self.task.split(" (you had just said")[0]) <= 60 and self._opened.casefold() in asked.casefold()
                 and any(line.startswith("open ") for line in reply.splitlines())
                 and all(line.startswith(("open ", "think ")) for line in reply.splitlines())):
             # "Open Safari", and Safari came to the front: that is the whole request. Another

@@ -312,6 +312,7 @@ class Companion:
         # Taken only now: new words during the waits above cancel this, and then
         # the order must still be there to be judged with them.
         offer, before = self.talk.offer(), self._before()
+        offer = offer if offer.rstrip().endswith("?") else ""  # only a question of Freefall's is what a bare "yes" answers
         words = self.talk.take()
         if s is None:
             self.talk.add("Freefall", "(That did not work just then: the screen was asleep or locked. It may be on again by now.)")
