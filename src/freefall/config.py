@@ -112,6 +112,7 @@ class Config:
 
     # capture
     max_edge: int = 1280
+    page_words: bool = True  # a step on a loaded web page goes with its text, not a new picture
     fps: float = 4.0
     jpeg_quality: int = 70
     change_threshold: float = 1.5  # mean abs diff (0..255) on a small gray thumbnail

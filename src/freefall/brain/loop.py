@@ -205,6 +205,7 @@ class BrainConfig:
     read_ahead: bool = False  # read screen changes into the server's cache between turns (video input)
     first_token_s: float = 45.0  # a turn whose model has not begun answering by then stops, and says why
     first_words: bool = False  # a task's first turn goes without a picture when the window's list says enough
+    page_words: bool = False  # a step on a loaded web page goes with its text, not a new picture
     keep_frames: bool = False  # with a log: keep the picture each turn sent, for training data (it shows the screen)
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -1580,6 +1581,10 @@ class Brain:
         seen, self._seen_view = self._seen_view == view, view
         if not self.cfg.text_turns or self.extra_images or getattr(self.provider, "_turns", None) is None:
             return False
+        if self.cfg.page_words and len(getattr(table, "page", "") or "") >= 400 and self._pictured:
+            # A loaded web page is its words: the model reads them faster than a picture of
+            # them (a 1280 px picture cost 2-4 s a step). It can still write inspect to look.
+            return True
         if len(self.provider._turns) >= 2 * getattr(self.provider, "video_history", 0):
             return False  # the conversation starts over with this turn
         return seen and bool(self._pictured) and not differs(self._glimpse, self._pictured)
