@@ -202,6 +202,13 @@ def claim_problem(claim: str, task: str, table, focus: str = "") -> str:
         if path and not path.endswith("/"):
             here = os.path.basename(path)
             if here.casefold() not in {n.casefold() for n in named}:
+                stem = os.path.splitext(here)[0]
+                if any(stem.casefold() == n.casefold() for n in named):
+                    # hello.txt.rtf for hello.txt: the name was right, the document's format added its own ending.
+                    want = os.path.splitext(named[0])[1] or "the one asked for"
+                    return (f"it was saved as {quote(path)}: the app added {quote(os.path.splitext(here)[1])} because the document is in that format. "
+                            f"Turn the document into the format that ends in {want} (the app's Format menu, or the file format choice in the Save sheet), "
+                            f"then save it again as {quote(named[0])}, replacing the file if asked.")
                 return (f"the window in front shows the file {quote(path)}, not {' or '.join(quote(n) for n in named)}. "
                         "What you did went into that file. Open the right one and do it there.")
             whole = next((p for p in in_task if os.path.basename(p).casefold() == here.casefold()), "")
