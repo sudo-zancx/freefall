@@ -59,6 +59,16 @@ EXPECT_S = 3.0  # the longest an expected text is waited for: a miss costs one m
 EXPECT_STILL_S = 1.5  # a window that has stood still this long without it will not show it by itself
 
 
+def looping(text: str) -> bool:
+    """Does the end of this text repeat one short piece six times or more?"""
+    tail = text[-240:]
+    for size in range(2, 41):
+        piece = tail[-size:]
+        if piece.strip() and tail.endswith(piece * 6):
+            return True
+    return False
+
+
 def shown_form(text: str) -> str:
     """Text as compared for expect: case, curly quotes, dashes, spacing and
     thousands separators ("5,888" is "5888") do not count."""
@@ -2034,6 +2044,13 @@ class Brain:
                     line_start = now if parser.buffer.strip() else None
                 else:
                     parser.feed(chunk)
+                if len(parser.buffer) > 240 and looping(parser.buffer):
+                    # The model has fallen into writing the same few characters over and over
+                    # (35 s of "/ffeval/ffeval/..." measured): nothing more will come of this reply.
+                    self.print(f"reply cut off: it repeats {parser.buffer.strip()[:60]!r}...")
+                    self.feedback.append("Your last line went on repeating itself and was cut off. Write it again, once, short.")
+                    parser.buffer = ""
+                    ended = True
                 if over or ended or self._outdated:
                     break
             cut = getattr(getattr(self.provider, "timing", None), "cut", False)
