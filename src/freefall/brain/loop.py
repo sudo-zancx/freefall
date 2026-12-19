@@ -588,8 +588,11 @@ class Brain:
         ask = getattr(self.provider, "ask", None)
         if not self.order or ask is None or self._looks >= 2 or self.cfg.dry_run or not any(re.match(r"(press|type|click|double|drag|open|select|set)\b", x) for x in self.confirmed):
             return ""
-        self._looks += 1
         frame = self.ring.newest()
+        front = str(((frame.meta or {}).get("focus") if frame is not None else "") or "").casefold()
+        if self._opened and self._opened.casefold() in claim.casefold() and self._opened.casefold() in front and len(self.confirmed) <= 2:
+            return ""  # "X is open" with X in front: the app says so, no model call needed (up to 6 s on a busy server)
+        self._looks += 1
         table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements and frame is not None else None
         if table is None:
             return ""
