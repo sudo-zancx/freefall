@@ -312,6 +312,10 @@ class _NothingYet:
         return None
 
 
+ADDRESS_BAR = re.compile(r"(?:the\s+)?(?:(?:web\s+)?address|url|location|smart\s+search|search\s+or\s+enter\s+website\s+name)(?:\s+(?:and\s+search\s+)?(?:bar|field|box))?", re.I)
+ADDRESS_NAMES = ("smart search field", "Address and search bar", "Search or enter website name", "Address", "URL")
+
+
 def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed | None:
     """`press "Equals"`, `type in "Search" "tea"`, `focus "Search"`: an element
     by its name. None when the line is not of this form."""
@@ -340,6 +344,13 @@ def _named_line(verb: str, rest: str, raw: str, index: int, elements) -> Parsed 
     by_id = re.fullmatch(r"#(\d{1,6})", name.strip())  # `type in "#6" "tea"`
     menu = " > " in name and kind == "el_press"
     hits = [int(by_id.group(1))] if by_id else [] if menu else elements.find(name, kind)
+    if not hits and not by_id and ADDRESS_BAR.fullmatch(name.strip()):
+        # Each browser names its address bar its own way ("smart search field" in Safari,
+        # "Address and search bar" in Chrome): "Address" for any of them, not a wasted turn.
+        for other in ADDRESS_NAMES:
+            if len(found := elements.find(other, kind)) == 1:
+                hits = found
+                break
     if len(hits) > 1 and kind == "el_press" and (mine := getattr(elements, "in_row", lambda *a: None)(name, kind, getattr(elements, "chosen", ""))):
         hits = [mine]  # it has just gone to that row
     if kind == "el_press" and hasattr(elements, "own"):
