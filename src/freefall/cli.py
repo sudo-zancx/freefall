@@ -1043,6 +1043,8 @@ async def _companion(args, cfg: Config) -> int:
 
 def cmd_companion(args) -> int:
     cfg = _config_from_args(args)
+    if getattr(cfg, "hear_audio", False):
+        os.environ["FREEFALL_HEAR_AUDIO"] = "1"  # the client hands over each spoken clip
     if getattr(cfg, "screen_input", "image") != "video" or sys.platform != "darwin":
         print('the companion needs macOS and screen_input = "video" (see VIDEO_INPUT.md)')
         return 2

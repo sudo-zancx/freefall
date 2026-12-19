@@ -169,6 +169,7 @@ class Companion:
                     self.talk.add("User", str(words))
                     return
                 words = Said(halt)
+        self._sound = getattr(words, "sound", None)  # a typed message has none
         self.talk.heard(words.full() if isinstance(words, Said) else str(words))
         self._think(typed)
 
@@ -317,6 +318,9 @@ class Companion:
             return
         # A bare "yes, do that" means nothing without what it answers.
         self.doing = words + (f' (you had just said to them: "{offer[:400]}")' if offer else "")
+        sound, self._sound = getattr(self, "_sound", None), None
+        if sound and getattr(s.provider, "hear_audio", False):
+            s.provider.pending_sound = sound
         self._told = time.monotonic()
         self.job = asyncio.create_task(self._work(s, self.doing, before))
 

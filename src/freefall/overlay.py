@@ -24,10 +24,12 @@ class Said(str):
     """Words from a call, not typed ones. `other`: what a short one may also have been."""
 
     other: tuple[str, ...] = ()
+    sound: bytes | None = None  # the clip it was heard from, as a WAV
 
-    def __new__(cls, text: str, other=()):
+    def __new__(cls, text: str, other=(), sound: bytes | None = None):
         s = super().__new__(cls, text)
         s.other = tuple(other) or tuple(getattr(text, "other", ()))
+        s.sound = sound or getattr(text, "sound", None)
         return s
 
     def full(self) -> str:
@@ -52,6 +54,7 @@ class Overlay:
         self.on_gone = on_gone
         self.on_hearing: Callable[[str], None] | None = None
         self.on_voice: Callable[[bool], None] | None = None  # somebody starts to speak, and pauses
+        self._sound: bytes | None = None  # the clip of the next words said
         self.on_compose: Callable[[bool], None] | None = None  # the typing field opened or closed
         self.on_mode: Callable[[str], None] | None = None  # the panel's Act / Guide switch: "act" | "guide"
         self.on_pace: Callable[[str], None] | None = None  # the panel's speed: "deliberate" | "balanced" | "fast"
@@ -88,10 +91,18 @@ class Overlay:
                     self.on_task(str(json.loads(line[5:])[0]))
                 except (ValueError, IndexError):
                     pass
+            elif word == "sound":
+                try:  # the clip of the words that follow, in a file the client wrote
+                    p = Path(str(json.loads(line[6:])[0]))
+                    self._sound = p.read_bytes() if p.suffix == ".wav" and p.stat().st_size < 8_000_000 else None
+                    p.unlink(missing_ok=True)
+                except (ValueError, IndexError, OSError):
+                    self._sound = None
             elif word == "said" and self.on_said:
                 try:
                     text, *other = str(json.loads(line[5:])[0]).split("\x1f")
-                    self.on_said(Said(text, other))
+                    sound, self._sound = self._sound, None
+                    self.on_said(Said(text, other, sound))
                 except (ValueError, IndexError):
                     pass
             elif word == "hearing" and self.on_hearing:

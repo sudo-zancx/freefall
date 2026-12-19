@@ -38,6 +38,7 @@ enum OverlayBridge {
         let v = VoiceCall()
         v.onHeard = { m.transcript($0); emit("hearing", $0) }
         v.onSaid = { emit("said", $0) }
+        if ProcessInfo.processInfo.environment["FREEFALL_HEAR_AUDIO"] == "1" { v.onSound = { emit("sound", $0.path) } }
         v.onVoice = { FileHandle.standardOutput.write(Data("voice \($0 ? "on" : "off")\n".utf8)) }
         v.onLevel = { m.setMicLevel($0) }
         v.onEnd = { why in

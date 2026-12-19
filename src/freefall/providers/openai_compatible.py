@@ -57,6 +57,8 @@ def clean_reply(text: str) -> str:
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
+    hear_audio = False  # config: the model takes the spoken clip itself
+    pending_sound: bytes | None = None  # a WAV of what was said, for the next turn only
     vendor = "openai-compatible"
 
     def __init__(
@@ -360,11 +362,19 @@ class OpenAICompatibleProvider:
         # costs the server one more read pass (Basalt 0.7.3: about 950 ms
         # against 1,400 ms for 811 tokens). What was read ahead comes before,
         # as the messages the server already holds.
-        parts = text_part + image_parts + fresh
+        parts = text_part + self._sound_part() + image_parts + fresh
         self.read_ahead_used = len(self._pending)
         user = {"role": "user", "content": parts}
         payload = self._base_payload(user, max_tokens, stream=True, before=ahead)
         return payload, ahead + [user], screen[-1].seq if screen else self._last_seq
+
+    def _sound_part(self) -> list[dict]:
+        """The spoken request as sound, once: the model hears how it was said, not
+        only the words recognised from it (Obsidian 0.14: about 6 tokens a second)."""
+        sound, self.pending_sound = self.pending_sound, None
+        if not (sound and self.hear_audio):
+            return []
+        return [{"type": "input_audio", "input_audio": {"data": base64.b64encode(sound).decode("ascii"), "format": "wav"}}]
 
     def headers(self, aside: bool = False) -> dict[str, str]:
         h = {"content-type": "application/json"}
@@ -476,5 +486,6 @@ def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompa
         reasoning_effort=getattr(config, "reasoning_effort", ""),
         turn_body=getattr(config, "turn_body", None),
     )
+    p.hear_audio = bool(getattr(config, "hear_audio", False))
     p.still_only = bool(getattr(config, "stills", False))  # one picture per look: a fraction of a clip's tokens
     return p

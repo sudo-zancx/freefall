@@ -138,6 +138,7 @@ class Config:
     # What video input sends: "window" = the front app's window at its own size, "screen" = the whole display.
     video_focus: str = "window"
     video_frames: int = 4
+    hear_audio: bool = False  # send the spoken clip itself with a spoken request, for a model that hears sound
     stills: bool = False  # one picture per look instead of a clip: far fewer tokens for the server to read
     # Sent as `reasoning_effort` to a local server when set (e.g. "none" for
     # quick planner turns on a model that otherwise thinks first).

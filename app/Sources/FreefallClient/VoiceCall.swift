@@ -10,6 +10,7 @@ public final class VoiceCall {
     public var onHeard: ((String) -> Void)?  // what is being said, as it is said
     /// A finished thought. After a unit separator each: what else a short one may have been.
     public var onSaid: ((String) -> Void)?
+    public var onSound: ((URL) -> Void)?  // the clip of the words onSaid gives next, as a 16 kHz WAV
     public var onVoice: ((Bool) -> Void)?  // somebody starts to speak, and pauses
     public var onLevel: ((Double) -> Void)?
     public var onEnd: ((String?) -> Void)?  // nil, or why it could not go on
@@ -206,13 +207,31 @@ public final class VoiceCall {
             let apple = await said.text.value
             guard apple.contains(where: { $0.isLetter || $0.isNumber }) else { return }  // a noise: Apple heard no words
             var text = apple
+            let pcm = Parakeet.samples(VoiceCall.voiced(said))
             // Parakeet hears it again, with the whole thought at once; Apple's words stand if it cannot.
-            if VoiceCall.knobs["FREEFALL_PARAKEET"] != "0", let better = await Parakeet.hearWithin(2.0, Parakeet.samples(VoiceCall.voiced(said))) {
+            if VoiceCall.knobs["FREEFALL_PARAKEET"] != "0", let better = await Parakeet.hearWithin(2.0, pcm) {
                 let guesses = apple.split(separator: "\u{1F}").map(String.init)
                 text = VoiceCall.withOthers(VoiceCall.tidy(better), guesses)
             }
-            if let self, self.live { self.onSaid?(text) }
+            if let self, self.live {
+                if let onSound = self.onSound, let url = VoiceCall.wav(pcm) { onSound(url) }
+                self.onSaid?(text)
+            }
         }
+    }
+
+    /// 16 kHz mono samples as a 16-bit WAV in a private temporary file.
+    static func wav(_ pcm: [Float]) -> URL? {
+        guard !pcm.isEmpty, pcm.count < 16000 * 120 else { return nil }
+        var d = Data()
+        func put<T>(_ v: T) { withUnsafeBytes(of: v) { d.append(contentsOf: $0) } }
+        let bytes = UInt32(pcm.count * 2)
+        d.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36) + bytes); d.append(contentsOf: Array("WAVEfmt ".utf8))
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(16000)); put(UInt32(32000)); put(UInt16(2)); put(UInt16(16))
+        d.append(contentsOf: Array("data".utf8)); put(bytes)
+        for s in pcm { put(Int16(max(-1, min(1, s)) * 32767).littleEndian) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("said-\(UUID().uuidString).wav")
+        return (try? d.write(to: url, options: [.atomic, .completeFileProtection])) != nil ? url : nil
     }
 
     /// The thought up to a quarter second after its last loud sound: the pause
