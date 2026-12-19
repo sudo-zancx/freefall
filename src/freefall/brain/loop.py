@@ -29,7 +29,7 @@ from ..elements import FIELDS
 from ..commands import (
     MARK_VERBS,
     GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name, element_role,
-    parse_line, quote,
+    READ, parse_line, quote, read_labels,
 )
 from ..decide import base as dq
 from ..decide.base import Decider
@@ -76,6 +76,58 @@ def window_words(table, focus: str = "") -> str:
         parts += [str(el.get(k) or "") for k in ("title", "label", "description", "value", "help", "placeholder")]
     parts += [getattr(table, "page", "") or "", "\n".join(getattr(table, "doc", ()) or ())]
     return "\n".join(p for p in parts if p)
+
+
+READ_S = 1.5  # the longest a {read "Label"} waits for its label to come up on a page still filling in
+READ_STILL_S = 0.5  # a window that stood still this long without the label will not show it by itself
+READ_CHARS = 120  # of a value read off the page: one line of an answer, not a paragraph
+_SAME_CHARS = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u00a0": " ", "\u202f": " "})
+
+
+def read_lines(table) -> list[str]:
+    """The front window's text line by line, as `{read}` looks through it: the page, then
+    the controls and texts of the window ("Name: value" where both are there)."""
+    if table is None:
+        return []
+    lines = [x.strip() for x in (getattr(table, "page", "") or "").splitlines() if x.strip()]
+    for el in table.elements.values():
+        name, value = element_name(el).strip(), str(el.get("value") or "").strip()
+        lines.append(f"{name}: {value}" if name and value and value != name else name or value)
+    return [" ".join(x.translate(_SAME_CHARS).split()) for x in lines if x]
+
+
+def _clip(value: str) -> str:
+    """A value as an answer gives it: no footnote marks, its first sentence, one short line."""
+    v = re.sub(r"\[(?:\d+|[a-z]|citation needed|note \d+)\]", "", value, flags=re.I)
+    v = " ".join(v.strip(" :=|-\t\"'").split())
+    v = re.split(r"(?<=[.!?])\s+(?=[A-Z])", v, maxsplit=1)[0].rstrip(" ,;")
+    if len(v) > READ_CHARS:
+        v = v[:READ_CHARS].rsplit(" ", 1)[0].rstrip(" ,;(") + "\u2026"
+    return v
+
+
+def read_value(lines: list[str], label: str) -> str:
+    """What the window says after `label`: on the same line ("Died 7 June 1954"), as the
+    value of a control (field "Total" = "5,888"), or on the next line when the label stands
+    alone (a table row's heading cell). "" when no line starts with it."""
+    words = r"\s+".join(re.escape(w) for w in label.translate(_SAME_CHARS).split())
+    if not words:
+        return ""
+    control = re.compile(rf'(?:#\d+\s+)?[a-z ]*"{words}"\s*=\s*"(.+)"', re.I)
+    starts = re.compile(rf"(?:##\s+)?{words}\s*:?(?:\s+|$)(.*)", re.I)
+    inside = re.compile(rf"(?:^|[\s(;|,]){words}\s*[:=]\s*(\S.*)", re.I)
+    for pattern in (control, starts, inside):
+        for i, line in enumerate(lines):
+            m = pattern.match(line) if pattern is not inside else pattern.search(line)
+            if not m:
+                continue
+            if value := _clip(m.group(1)):
+                return value
+            if pattern is starts:  # the label alone on its line: its value is on the next one
+                after = next((x for x in lines[i + 1:i + 3] if not x.startswith("## ") and not starts.fullmatch(x)), "")
+                if value := _clip(after):
+                    return value
+    return ""
 
 
 ANSWER_S = 0.4  # apps answer a step within about 0.2 s; one that takes longer is noticed while the model writes
@@ -919,6 +971,20 @@ class Brain:
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
+        read_filled = False
+        if cmd.verb in ("done", "say") and READ.search(cmd.args["text"]) and not self._batch_failed:
+            filled, why = await self._fill_reads(cmd.args["text"])
+            if why:
+                # Nothing to fill it with: the line does not run, and the model reads the page itself.
+                if assessment is not None:
+                    assessment.cancel()
+                self._claimed = self._claimed or cmd.verb == "done"
+                self._batch_failed = True  # what comes after it rests on the value it did not get
+                self.confirmed.append(f"{cmd.as_written} (not run: nothing to read)")
+                self.feedback.append(why)
+                self.print(f"  {cmd.verb} held: {why[:120]}")
+                return
+            cmd, read_filled = replace(cmd, args={**cmd.args, "text": filled}), cmd.verb == "done"
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -964,6 +1030,13 @@ class Brain:
             self.feedback.append("You wrote done, but a step before it failed or was refused. See the view and do what is missing.")
         elif cmd.verb == "done" and self.order is False:
             self._done_summary = cmd.args["text"] or " ".join(self.said[-1:]) or "done"  # a word in a conversation claims nothing
+        elif read_filled:
+            # Every value in it was read off the window as it is now, after its expect:
+            # seen, not guessed, so no other look and no other turn.
+            self._claimed = True
+            self.print("  done stands: its values were read off the window")
+            self._done_summary = cmd.args["text"]
+            self._answers.append(cmd.args["text"])
         elif cmd.verb == "done" and (against := await self._claim_problem(cmd.args["text"])):
             # What the app itself says about the file outweighs how often the claim was written.
             self._claimed = True
@@ -1861,7 +1934,7 @@ class Brain:
                 if p.verb == "open":
                     in_web = bool(BROWSERS.search(p.args["text"]) or web_address(p.args["text"]))
                 searching = (in_web or p.verb != "type") and p.verb in ("type", "el_type") and "\n" not in p.args["text"] and len(p.args["text"]) < 200 or p.verb == "wait" and searching
-                if self.cfg.text_turns and not self.cfg.dry_run and p.verb == "say" and (looked or elsewhere):
+                if self.cfg.text_turns and not self.cfg.dry_run and p.verb == "say" and (looked or elsewhere) and not p.args.get("reads"):
                     # Out loud there is no taking it back: not before the window it talks about was seen.
                     self.print(f"not said, not seen yet: {p.args['text'][:80]}")
                     unsaid.append(p.raw)
@@ -2210,6 +2283,44 @@ class Brain:
                              "Look at what is there: did a step miss, is it still loading, or does it say it in other words?"
                              + (" The window did change after your step, so it most likely ran: do not do it again (a form sent twice is sent twice) "
                                 "unless what is there shows it had no effect." if changed else ""))
+
+    async def _fill_reads(self, text: str) -> tuple[str, str]:
+        """`text` with each `{read "Label"}` replaced by what the front window says after that
+        label, and ""; or `text` and what to tell the model when a label is not there."""
+        labels = read_labels(text)
+        if self.cfg.dry_run or self.elements is None or not hasattr(self.elements, "wait_for"):
+            return text, f"{{read {quote(labels[0])}}} cannot be read here: there is no window text. Write the value itself."
+        if hasattr(self.elements, "page_ready"):
+            await self.elements.page_ready(timeout=READ_S)  # a half loaded page reads like one without the answer
+        start, table, values = self.clock.now(), None, {}
+        while True:
+            frame = self.ring.newest()
+            if frame is not None:
+                table = await self.elements.wait_for(frame.seq, frame.width, frame.height)
+                lines = read_lines(table)
+                values = {label: read_value(lines, label) for label in labels}
+                if all(values.values()):
+                    break
+            now = self.clock.now()
+            still = now - max(getattr(self.ring, "last_changed_t", None) or start, self._last_dispatch_t or start)
+            if (now - start >= READ_S or still >= READ_STILL_S and now - start >= READ_STILL_S
+                    or self._spoke or self.killswitch.stopped or self.interrupted.is_set()):
+                break
+            await asyncio.sleep(0.08)
+        missing = [label for label in labels if not values.get(label)]
+        self._log("read", labels=labels, found=[label for label in labels if values.get(label)], ms=round(1000 * (self.clock.now() - start)))
+        if missing:
+            lines = read_lines(table)
+            near = [x for x in lines if any(w.casefold() in x.casefold() for w in missing[0].split() if len(w) > 2)][:3]
+            shows = " / ".join(near or lines[:6])[:300] or "no text at all"
+            title = getattr(table, "title", "") or ""
+            return text, (f"{{read {quote(missing[0])}}} found nothing on this page{' (' + quote(title) + ')' if title else ''}; the page shows: {shows}. "
+                          "Nothing was said to the user. Read the page and write done with the value itself, or with the label exactly as the page writes it.")
+        for label in labels:
+            self.print(f"  read {quote(label)}: {values[label][:80]}")
+            self.confirmed.append(f"read {quote(label)}: {quote(values[label])}")
+            self._reports.append(f"The window showed {label}: {quote(values[label])}.")
+        return READ.sub(lambda m: values[(m.group(1) or m.group(2)).strip()], text), ""
 
     async def _same_page(self, claim: str) -> bool:
         """A web page that went on changing after the look (pictures, boxes loading) is still the

@@ -72,6 +72,15 @@ MAX_OPEN_CHARS = 200
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
+# `{read "Died"}` in a done or say: filled when the line runs with what the window
+# says after that label, so a lookup ends in the reply that opens the page.
+READ = re.compile(r"""\{\s*read\s+(?:"([^"{}]{1,80})"|'([^'{}]{1,80})')\s*\}""", re.I)
+READ_OPEN = re.compile(r"\{\s*read\b", re.I)
+
+
+def read_labels(text: str) -> list[str]:
+    """The labels of the `{read "..."}` placeholders in `text`, in order."""
+    return [(m.group(1) or m.group(2)).strip() for m in READ.finditer(text)]
 
 
 def quote(text: str) -> str:
@@ -521,6 +530,10 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad("expect needs a short text the window will show, such as a title or a result")
         if verb == "find" and not (text.strip() and len(text) <= 120):
             return bad("find needs a word or two to look for")
+        if verb in {"done", "say"} and READ_OPEN.search(text):
+            if len(READ_OPEN.findall(text)) != len(READ.findall(text)) or not all(read_labels(text)):
+                return bad('read needs the label the page shows before the value, in quotes: {read "Died"}')
+            return Command(verb, {"text": text, "reads": read_labels(text)}, raw, index)
         if verb == "select" and not 0 < len(text) <= 2000:
             return bad("select needs the words to select")
         if verb == "close" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
