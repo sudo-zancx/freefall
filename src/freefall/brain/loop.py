@@ -596,6 +596,10 @@ class Brain:
         table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements and frame is not None else None
         if table is None:
             return ""
+        nums = re.findall(r"\d[\d,.]*\d|\d", claim)
+        page = shown_form((table.page or table.state_text(limit=200, long=1500)) or "")
+        if nums and not self._acted_unseen and all(shown_form(n) in page for n in nums):
+            return ""  # it looked at this window and every figure it gives is there: fresh eyes add a model call, not a check
         before = [x[:300] for x in self.hints if x.startswith(("Earlier the user asked", "What was said before"))][-2:]
         text = (("Before this: " + " / ".join(before) + "\n" if before else "") + f"The user said: {'; then: '.join(quote(x) for x in [self.task, *self.transcript[-3:]])}\n"
                 f"{today()}\n" + (f"It wrote earlier: {'; '.join(f'in {w}: {quote(t)}' for w, t in list(self.made.items())[-4:])}\n" if self.made else "")
