@@ -546,6 +546,8 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
             return bad(f"open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "open" and (m := re.fullmatch(r'"([^"]+)"\s+(?:in|with)\s+"?([^"]{1,60}?)"?\s*', text)):
+            return Command(verb, {"text": m.group(1), "app": m.group(2)}, raw, index)  # open "page" in Safari
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]

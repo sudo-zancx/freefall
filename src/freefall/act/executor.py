@@ -136,7 +136,7 @@ def open_locally(target: str, at: tuple[float, float] | None = None, app: str = 
 
         argv = ["/usr/bin/open", f"music://music.apple.com/search?term={quote(m[1], safe='')}"]
     elif address := web_address(target):
-        argv = ["/usr/bin/open", address]  # a new tab in the user's own browser
+        argv = ["/usr/bin/open"] + (["-a", app] if app else []) + [address]  # a new tab, in the browser named or the user's own
     elif target.startswith("-") or "/" in target or ":" in target:
         return "open takes an app name, a folder or a web address"
     else:
@@ -592,6 +592,7 @@ class Executor:
                     # not for whatever the Mac opens it with (a picture went to Safari).
                     then = self._app_opened if doc and self._app_opened and time.monotonic() - self._app_opened[1] < 30 else None
                     with_app = then[0] if then and then[0].casefold() != (await asyncio.to_thread(opens_with, os.path.expanduser(name))).casefold() else ""
+                    with_app = with_app or (cmd.args.get("app", "") if site else "")
                     res.error = await (asyncio.to_thread(open_locally, name, at, with_app) if with_app else asyncio.to_thread(open_locally, name, at) if at else asyncio.to_thread(open_locally, name))
                 if res.error and "find application" in res.error:
                     app, why = await asyncio.to_thread(window_called, name)  # a window, by its title
